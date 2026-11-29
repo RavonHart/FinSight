@@ -11,6 +11,8 @@
 
 > **FinSight** is an institutional-grade, multi-agent financial research, portfolio analytics, and investment education platform. It unites dynamic LLM synthesis, calibrated **TypeSafe System One (Jev)** judgment, closed-form deterministic mathematics, and a real-time reactive Next.js 14 user interface into a cohesive, auditable system.
 
+**Live Demo:** [https://finsight-demo.duckdns.org](https://finsight-demo.duckdns.org)
+
 ---
 
 ## 📑 Table of Contents
@@ -226,6 +228,10 @@ Expected response:
 ```
 
 Open your browser at **`http://localhost:3000`** to begin.
+
+### Cloud Deployment (AWS EC2)
+
+The public demo at [https://finsight-demo.duckdns.org](https://finsight-demo.duckdns.org) is deployed on AWS EC2 using Docker Compose and Caddy for reverse proxying and automatic HTTPS. See [`infrastructure/deployment/aws-ec2.md`](infrastructure/deployment/aws-ec2.md) and [`infrastructure/compose/docker-compose.prod.yml`](infrastructure/compose/docker-compose.prod.yml) for production deployment instructions.
 
 ---
 
