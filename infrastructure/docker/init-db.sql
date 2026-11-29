@@ -9,7 +9,7 @@ CREATE EXTENSION IF NOT EXISTS "vector";
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'finsight_app') THEN
-    CREATE ROLE finsight_app WITH LOGIN PASSWORD 'finsight_secret';
+    CREATE ROLE finsight_app WITH NOLOGIN;
   END IF;
   GRANT ALL PRIVILEGES ON SCHEMA public TO finsight_app;
   GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO finsight_app;
