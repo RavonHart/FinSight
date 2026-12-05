@@ -81,36 +81,36 @@ def execute_watchlist_scan_task(self, scan_id: str):
 
 
 @celery_app.task(name="app.workers.tasks.refresh_holding_prices")
-def refresh_holding_prices():
-    """Refreshes market prices and valuations for all tracked portfolio holdings (§10, §38)."""
-    logger.info("Running scheduled refresh_holding_prices task")
+def refresh_holding_prices(portfolio_id: str | None = None, bypass_cache: bool = True):
+    """
+    Refreshes live market prices, timestamps, and market performance metadata for all
+    tracked portfolio holdings using Yahoo Finance v8 with rate-limited concurrency (§10, §38).
+    """
+    import uuid as _uuid
+
+    logger.info(f"Running scheduled refresh_holding_prices task (portfolio_id={portfolio_id})")
 
     async def _refresh():
-        from datetime import datetime, timezone
-        from decimal import Decimal
-        from sqlalchemy import select
-        from app.db.models.portfolios import Holding, Asset
+        from app.domains.portfolios.market_sync import sync_holdings_live_prices
 
+        pid = _uuid.UUID(portfolio_id) if portfolio_id else None
         async with get_task_session() as session:
-            stmt = select(Holding, Asset).join(Asset, Holding.asset_id == Asset.id)
-            res = await session.execute(stmt)
-            holdings_data = res.all()
+            return await sync_holdings_live_prices(
+                session,
+                portfolio_id=pid,
+                bypass_cache=bypass_cache,
+                concurrency=4,
+            )
 
-            refreshed_count = 0
-            now = datetime.now(timezone.utc)
-            for holding, asset in holdings_data:
-                meta = asset.metadata_json or {}
-                price_val = Decimal(str(meta.get("price", "180.00")))
-                holding.current_price = price_val
-                holding.current_price_as_of = now
-                holding.current_value = (holding.quantity * price_val).quantize(Decimal("0.01"))
-                refreshed_count += 1
-
-            await session.commit()
-            return refreshed_count
-
-    count = _run_coroutine_safely(_refresh())
-    return {"status": "ok", "refreshed_assets": count}
+    summary = _run_coroutine_safely(_refresh())
+    return {
+        "status": "ok" if summary["failed_count"] == 0 else "partial",
+        "refreshed_assets": summary["refreshed_count"],
+        "failed_assets": summary["failed_count"],
+        "symbols_ok": summary["symbols_ok"],
+        "symbols_failed": summary["symbols_failed"],
+        "as_of": summary["as_of"],
+    }
 
 
 @celery_app.task(name="app.workers.tasks.scheduled_watchlist_scan")

@@ -1,46 +1,47 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import Link from "next/link";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  TrendingUp,
-  Search,
-  Plus,
-  RefreshCw,
-  Loader2,
   AlertTriangle,
   CheckCircle2,
-  Clock,
-  Sparkles,
-  ChevronRight,
-  FolderOpen,
-  ArrowLeft,
-  Briefcase,
   History,
-  X,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
   Send,
+  Sparkles,
+  X,
   Zap,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
+import { AppShell } from "@/components/app-shell";
 import {
+  EmptyState,
+  ErrorBanner,
+  LoadingState,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
+import {
+  Claim,
+  Evidence,
+  JevEvaluation,
   ResearchProject,
   ResearchRun,
   ResearchTask,
   Source,
-  Evidence,
-  Claim,
-  JevEvaluation,
-  listProjects,
-  createProject,
-  listRuns,
   createAndStartRun,
+  createProject,
   getRun,
-  getRunTasks,
-  getRunEvidence,
-  getRunSources,
   getRunClaims,
+  getRunEvidence,
   getRunJevEvaluations,
+  getRunSources,
+  getRunTasks,
+  listProjects,
+  listRuns,
   subscribeToResearchRunSSE,
 } from "@/lib/research";
 import { ResearchPlanPanel } from "@/components/research-plan-panel";
@@ -57,20 +58,18 @@ export default function ResearchWorkspacePage() {
   const router = useRouter();
   const { user, isLoading: isAuthLoading } = useAuth();
 
-  // Project & Run State
   const [projects, setProjects] = useState<ResearchProject[]>([]);
-  const [activeProject, setActiveProject] = useState<ResearchProject | null>(null);
+  const [activeProject, setActiveProject] =
+    useState<ResearchProject | null>(null);
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [activeRun, setActiveRun] = useState<ResearchRun | null>(null);
 
-  // Run Artifacts & Diagnostics
   const [tasks, setTasks] = useState<ResearchTask[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
   const [evidence, setEvidence] = useState<Evidence[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [jevEvaluations, setJevEvaluations] = useState<JevEvaluation[]>([]);
 
-  // UI State
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isStartingRun, setIsStartingRun] = useState<boolean>(false);
   const [showNewRunModal, setShowNewRunModal] = useState<boolean>(false);
@@ -78,18 +77,19 @@ export default function ResearchWorkspacePage() {
   const [activeCitation, setActiveCitation] = useState<number | null>(null);
   const [activeStep, setActiveStep] = useState<string | null>(null);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState<boolean>(false);
+  const [mobilePane, setMobilePane] = useState<"report" | "plan" | "evidence">(
+    "report"
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
 
-  // Authentication Guard
   useEffect(() => {
     if (!isAuthLoading && !user) {
       router.push("/login");
     }
   }, [user, isAuthLoading, router]);
 
-  // Load Projects on Initial Mount
   useEffect(() => {
     if (!user) return;
 
@@ -99,16 +99,22 @@ export default function ResearchWorkspacePage() {
         setIsLoading(true);
         let projs = await listProjects();
         if (projs.length === 0) {
-          // Auto-seed default research project
-          const defaultProj = await createProject("Equity Research Alpha", "equity");
+          const defaultProj = await createProject(
+            "Equity Research Alpha",
+            "equity"
+          );
           projs = [defaultProj];
         }
         if (isMounted) {
           setProjects(projs);
           setActiveProject(projs[0]);
         }
-      } catch (err: any) {
-        if (isMounted) setErrorMessage(err.message || "Failed to load projects");
+      } catch (err: unknown) {
+        if (isMounted) {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Failed to load projects"
+          );
+        }
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -120,21 +126,21 @@ export default function ResearchWorkspacePage() {
     };
   }, [user]);
 
-  // Load Runs when Active Project changes
   useEffect(() => {
     if (!activeProject) return;
+    const projectId = activeProject.id;
 
     let isMounted = true;
     async function loadProjectRuns() {
       try {
-        const runList = await listRuns(activeProject.id);
+        const runList = await listRuns(projectId);
         if (isMounted) {
           setRuns(runList);
           if (runList.length > 0 && !activeRun) {
             setActiveRun(runList[0]);
           }
         }
-      } catch (err: any) {
+      } catch (err) {
         console.error("Error loading project runs:", err);
       }
     }
@@ -145,16 +151,22 @@ export default function ResearchWorkspacePage() {
     };
   }, [activeProject]);
 
-  // Refresh active run artifacts (tasks, sources, evidence, claims, jev)
   const refreshRunArtifacts = useCallback(async (runId: string) => {
     try {
-      const [tList, sList, eList, cList, jList] = await Promise.all([
+      const [freshRun, tList, sList, eList, cList, jList] = await Promise.all([
+        getRun(runId).catch(() => null),
         getRunTasks(runId),
         getRunSources(runId),
         getRunEvidence(runId),
         getRunClaims(runId),
         getRunJevEvaluations(runId),
       ]);
+      if (freshRun) {
+        setActiveRun(freshRun);
+        setRuns((prev) =>
+          prev.map((r) => (r.id === freshRun.id ? freshRun : r))
+        );
+      }
       setTasks(tList);
       setSources(sList);
       setEvidence(eList);
@@ -165,20 +177,16 @@ export default function ResearchWorkspacePage() {
     }
   }, []);
 
-  // Connect to SSE Stream whenever activeRun changes or status is running
   useEffect(() => {
     if (!activeRun) return;
 
-    // Fetch latest DB state for artifacts
     refreshRunArtifacts(activeRun.id);
 
-    // Clean up any existing SSE subscription
     if (unsubscribeRef.current) {
       unsubscribeRef.current();
       unsubscribeRef.current = null;
     }
 
-    // Subscribe to SSE stream (Replay-Then-Subscribe §23)
     const unsub = subscribeToResearchRunSSE(activeRun.id, {
       onSnapshot: (snapshot) => {
         setActiveRun((prev) => {
@@ -210,17 +218,36 @@ export default function ResearchWorkspacePage() {
         } else if (eventName === "jev_analysis_completed") {
           setActiveStep("jev_analysis");
           refreshRunArtifacts(activeRun.id);
-        } else if (eventName === "run_completed" || eventName === "run_completed_partial") {
+        } else if (
+          eventName === "run_completed" ||
+          eventName === "run_completed_partial"
+        ) {
           setActiveStep(null);
-          setActiveRun((prev) => (prev ? { ...prev, status: eventData.status || "completed" } : prev));
+          setActiveRun((prev) =>
+            prev
+              ? { ...prev, status: eventData.status || "completed" }
+              : prev
+          );
           refreshRunArtifacts(activeRun.id);
         }
       },
       onComplete: (terminalStatus) => {
         setActiveStep(null);
-        setActiveRun((prev) =>
-          prev ? { ...prev, status: terminalStatus as ResearchRun["status"] } : prev
-        );
+        if (
+          terminalStatus === "completed" ||
+          terminalStatus === "completed_partial" ||
+          terminalStatus === "failed" ||
+          terminalStatus === "cancelled"
+        ) {
+          setActiveRun((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: terminalStatus as ResearchRun["status"],
+                }
+              : prev
+          );
+        }
         refreshRunArtifacts(activeRun.id);
       },
       onError: (err) => {
@@ -238,7 +265,6 @@ export default function ResearchWorkspacePage() {
     };
   }, [activeRun?.id, refreshRunArtifacts]);
 
-  // Handle Triggering a New Research Run
   const handleStartRun = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeProject || !newRunQuestion.trim()) return;
@@ -246,18 +272,22 @@ export default function ResearchWorkspacePage() {
     try {
       setIsStartingRun(true);
       setErrorMessage(null);
-      const newRun = await createAndStartRun(activeProject.id, newRunQuestion.trim());
+      const newRun = await createAndStartRun(
+        activeProject.id,
+        newRunQuestion.trim()
+      );
 
       setRuns((prev) => [newRun, ...prev]);
       setActiveRun(newRun);
       setNewRunQuestion("");
       setShowNewRunModal(false);
 
-      // Refresh project run list
       const updated = await listRuns(activeProject.id);
       setRuns(updated);
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to initiate research run");
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to initiate research run"
+      );
     } finally {
       setIsStartingRun(false);
     }
@@ -265,128 +295,137 @@ export default function ResearchWorkspacePage() {
 
   if (isLoading || isAuthLoading) {
     return (
-      <div className="min-h-screen bg-[#090d16] flex items-center justify-center">
-        <Loader2 className="h-8 w-8 text-blue-500 animate-spin" />
-      </div>
+      <AppShell maxWidthClass="max-w-[1600px]">
+        <LoadingState message="Loading Research Workspace..." />
+      </AppShell>
     );
   }
 
-  const reportMarkdown = activeRun?.model_metadata_json?.report?.content_markdown || "";
-  const partialReason = activeRun?.model_metadata_json?.partial_reason;
+  const reportMarkdown =
+    activeRun?.model_metadata_json?.report?.content_markdown || "";
+  const partialReason =
+    activeRun?.model_metadata_json?.partial_reason ||
+    activeRun?.model_metadata_json?.quality_checks?.reason;
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col selection:bg-blue-600 selection:text-white">
-      {/* Top Header */}
-      <header className="border-b border-slate-800/80 bg-[#090d16]/80 backdrop-blur-md sticky top-0 z-40">
-        <div className="max-w-[1600px] mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-4">
-            <Link
-              href="/app/dashboard"
-              className="inline-flex items-center space-x-1.5 text-xs text-slate-400 hover:text-white transition"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Dashboard</span>
-            </Link>
-
-            <div className="h-4 w-px bg-slate-800" />
-
-            <div className="flex items-center space-x-2">
-              <div className="h-8 w-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-                <Search className="h-4 w-4 text-white" />
-              </div>
-              <span className="text-base font-bold text-white tracking-tight">Research Workspace</span>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                §26 Three-Panel
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-3">
-            {/* Run History Drawer Button */}
-            <button
-              onClick={() => setShowHistoryDrawer(!showHistoryDrawer)}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-800 text-xs font-medium text-slate-300 transition"
-            >
-              <History className="h-3.5 w-3.5 text-blue-400" />
-              <span>Run History ({runs.length})</span>
-            </button>
-
-            {/* Launch New Run Button */}
-            <button
-              onClick={() => setShowNewRunModal(true)}
-              className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white shadow-lg shadow-blue-500/20 transition transform active:scale-95"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New Research Run</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Workspace Body */}
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-6 py-4 flex flex-col space-y-4">
-        {/* Active Question Banner & Controls */}
-        <div className="p-4 rounded-xl border border-slate-800/80 bg-slate-900/40 backdrop-blur-md flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center space-x-2">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-                Research Inquiry
-              </span>
-              {activeRun && (
-                <span className="text-[10px] font-mono text-slate-500">
-                  ID: {activeRun.id.substring(0, 8)}...
-                </span>
-              )}
-            </div>
-            <h1 className="text-base font-bold text-white tracking-tight">
-              {activeRun?.question || "No research run selected"}
-            </h1>
-          </div>
-
-          {activeRun && (
-            <div className="flex items-center space-x-3 shrink-0">
-              <div className="text-right">
-                <div className="text-[11px] font-medium text-slate-400">Status</div>
-                <div className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-1.5">
-                  {activeRun.status === "running" && (
-                    <Loader2 className="h-3 w-3 text-blue-400 animate-spin" />
-                  )}
-                  {activeRun.status === "completed" && (
-                    <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                  )}
-                  {activeRun.status === "completed_partial" && (
-                    <AlertTriangle className="h-3 w-3 text-amber-400" />
-                  )}
-                  <span>{activeRun.status.replace("_", " ")}</span>
-                </div>
-              </div>
-
-              <button
-                onClick={() => refreshRunArtifacts(activeRun.id)}
-                title="Refresh State"
-                className="p-2 rounded-lg border border-slate-800 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-white transition"
+    <AppShell maxWidthClass="max-w-[1600px]">
+      <div className="space-y-4 flex flex-col">
+        <PageHeader
+          title="Research Workspace"
+          description={
+            activeRun?.question ||
+            projects[0]?.name ||
+            "Evidence-backed equity synthesis with verified primary filings and claim provenance."
+          }
+          meta={
+            activeRun ? (
+              <StatusBadge
+                tone={
+                  activeRun.status === "completed"
+                    ? "positive"
+                    : activeRun.status === "completed_partial"
+                      ? "warning"
+                      : activeRun.status === "failed"
+                        ? "danger"
+                        : "brand"
+                }
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                {activeRun.status === "running" && (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                )}
+                {activeRun.status === "completed" && (
+                  <CheckCircle2 className="h-3 w-3" />
+                )}
+                {activeRun.status === "completed_partial" && (
+                  <AlertTriangle className="h-3 w-3" />
+                )}
+                <span>{activeRun.status.replace("_", " ")}</span>
+              </StatusBadge>
+            ) : undefined
+          }
+          actions={
+            <>
+              {activeRun && (
+                <button
+                  type="button"
+                  onClick={() => refreshRunArtifacts(activeRun.id)}
+                  title="Refresh artifacts"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-hairline bg-surface hover:bg-subtle text-xs font-semibold text-ink-secondary transition-colors"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Refresh</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowHistoryDrawer(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-hairline bg-surface hover:bg-subtle text-xs font-semibold text-ink-primary transition-colors"
+              >
+                <History className="h-3.5 w-3.5 text-brand-ink" />
+                <span>History ({runs.length})</span>
               </button>
-            </div>
-          )}
-        </div>
+              <button
+                type="button"
+                onClick={() => setShowNewRunModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-xs font-semibold text-white transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Research Run</span>
+              </button>
+            </>
+          }
+        />
 
-        {/* Error Banner */}
         {errorMessage && (
-          <div className="p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-red-200 text-xs flex items-center justify-between">
-            <span>{errorMessage}</span>
-            <button onClick={() => setErrorMessage(null)}>
-              <X className="h-4 w-4" />
-            </button>
+          <ErrorBanner
+            message={errorMessage}
+            onRetry={() => activeRun && refreshRunArtifacts(activeRun.id)}
+          />
+        )}
+
+        {/* Mobile / Tablet Pane Switcher */}
+        {activeRun && (
+          <div
+            role="tablist"
+            aria-label="Research workspace panels"
+            className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl border border-hairline bg-subtle"
+          >
+            {(
+              [
+                { id: "report", label: "Report" },
+                { id: "plan", label: `Plan & Jev (${jevEvaluations.length})` },
+                {
+                  id: "evidence",
+                  label: `Sources (${sources.length})`,
+                },
+              ] as const
+            ).map((pane) => (
+              <button
+                key={pane.id}
+                type="button"
+                role="tab"
+                aria-selected={mobilePane === pane.id}
+                onClick={() => setMobilePane(pane.id)}
+                className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors ${
+                  mobilePane === pane.id
+                    ? "bg-surface text-ink-primary shadow-card"
+                    : "text-ink-muted hover:text-ink-primary"
+                }`}
+              >
+                {pane.label}
+              </button>
+            ))}
           </div>
         )}
 
-        {/* THREE-PANEL RESEARCH WORKSPACE (§26) */}
+        {/* Three-Panel Desktop / Tabbed Mobile Workspace */}
         {activeRun ? (
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[680px]">
-            {/* Left Panel: Research Plan & Tasks + Jev System One (3 cols) */}
-            <div className="lg:col-span-3 h-[680px]">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[660px]">
+            <div
+              className={`lg:col-span-3 lg:h-[700px] ${
+                mobilePane === "plan" ? "block h-[600px]" : "hidden lg:block"
+              }`}
+            >
               <ResearchPlanPanel
                 tasks={tasks}
                 jevEvaluations={jevEvaluations}
@@ -397,22 +436,31 @@ export default function ResearchWorkspacePage() {
               />
             </div>
 
-            {/* Center Panel: Synthesized Markdown Report with UX Honesty (6 cols) */}
-            <div className="lg:col-span-6 h-[680px]">
+            <div
+              className={`lg:col-span-6 lg:h-[700px] ${
+                mobilePane === "report" ? "block min-h-[560px]" : "hidden lg:block"
+              }`}
+            >
               <MarkdownReport
                 markdown={reportMarkdown}
                 status={activeRun.status}
                 partialReason={partialReason}
                 sources={sources}
                 activeCitation={activeCitation}
-                onSelectCitation={(citeNum) => setActiveCitation(citeNum)}
+                onSelectCitation={(citeNum) => {
+                  setActiveCitation(citeNum);
+                  setMobilePane("evidence");
+                }}
                 runIterations={activeRun.research_iterations}
                 toolCallsUsed={activeRun.tool_calls_used}
               />
             </div>
 
-            {/* Right Panel: Evidence & Sources Provenance (3 cols) */}
-            <div className="lg:col-span-3 h-[680px]">
+            <div
+              className={`lg:col-span-3 lg:h-[700px] ${
+                mobilePane === "evidence" ? "block h-[600px]" : "hidden lg:block"
+              }`}
+            >
               <EvidenceProvenancePanel
                 sources={sources}
                 evidence={evidence}
@@ -423,85 +471,92 @@ export default function ResearchWorkspacePage() {
             </div>
           </div>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-12 border border-dashed border-slate-800 rounded-2xl bg-slate-900/20 text-center">
-            <Search className="h-12 w-12 text-slate-600 mb-4" />
-            <h2 className="text-base font-bold text-white">No Research Runs Yet</h2>
-            <p className="text-xs text-slate-400 max-w-md mt-1 mb-6">
-              Launch your first agentic financial research run to synthesize evidence across financial metrics, competitive positioning, catalysts, and Jev System One judgments.
-            </p>
-            <button
-              onClick={() => setShowNewRunModal(true)}
-              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white shadow-lg shadow-blue-500/20 transition"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Start First Research Run</span>
-            </button>
-          </div>
+          <EmptyState
+            icon={Search}
+            title="No research runs yet"
+            description="Launch your first equity research run to synthesize SEC filings, live market quotes, competitive positioning, and calibrated confidence checks."
+            action={
+              <button
+                type="button"
+                onClick={() => setShowNewRunModal(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-xs font-semibold text-white transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Start First Research Run</span>
+              </button>
+            }
+          />
         )}
-      </main>
+      </div>
 
       {/* History Slide-Over Drawer */}
       {showHistoryDrawer && (
-        <div className="fixed inset-0 z-50 flex justify-end">
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Research run history"
+        >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm"
             onClick={() => setShowHistoryDrawer(false)}
           />
-          <div className="relative w-full max-w-md bg-[#0a0f1d] border-l border-slate-800/80 shadow-2xl z-10 flex flex-col h-full">
-            <div className="p-5 border-b border-slate-800/80 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <History className="h-4 w-4 text-blue-400" />
-                <h3 className="text-sm font-bold text-white">Run History</h3>
+          <div className="relative w-full max-w-md bg-surface border-l border-hairline shadow-popover z-10 flex flex-col h-full">
+            <div className="p-5 border-b border-hairline flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-brand-ink" />
+                <h2 className="text-sm font-bold text-ink-primary">
+                  Run History
+                </h2>
               </div>
               <button
+                type="button"
                 onClick={() => setShowHistoryDrawer(false)}
-                className="text-slate-400 hover:text-white"
+                aria-label="Close run history"
+                className="p-1.5 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-subtle"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+            <div className="flex-1 overflow-y-auto divide-y divide-hairline">
               {runs.map((r) => {
                 const isSelected = activeRun?.id === r.id;
+                const tone =
+                  r.status === "completed"
+                    ? "positive"
+                    : r.status === "completed_partial"
+                      ? "warning"
+                      : "brand";
                 return (
-                  <div
+                  <button
                     key={r.id}
+                    type="button"
                     onClick={() => {
                       setActiveRun(r);
                       setShowHistoryDrawer(false);
                     }}
-                    className={`p-3.5 rounded-xl border cursor-pointer transition ${
-                      isSelected
-                        ? "border-blue-500 bg-blue-500/10 shadow-md shadow-blue-500/10"
-                        : "border-slate-800/80 bg-slate-900/40 hover:border-slate-700"
+                    className={`w-full text-left p-4 transition-colors space-y-2 ${
+                      isSelected ? "bg-brand-tint" : "hover:bg-subtle"
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[11px] mb-1.5">
-                      <span className="font-mono text-slate-400">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono tabular-nums text-ink-muted">
                         {new Date(r.created_at).toLocaleDateString()}
                       </span>
-                      <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                          r.status === "completed"
-                            ? "bg-emerald-500/10 text-emerald-400"
-                            : r.status === "completed_partial"
-                            ? "bg-amber-500/15 text-amber-300"
-                            : "bg-blue-500/10 text-blue-400"
-                        }`}
-                      >
+                      <StatusBadge tone={tone}>
                         {r.status.replace("_", " ")}
-                      </span>
+                      </StatusBadge>
                     </div>
-
-                    <p className="text-xs font-medium text-slate-200 line-clamp-2">{r.question}</p>
-
-                    <div className="flex items-center space-x-3 mt-2 text-[10px] text-slate-500 font-mono">
+                    <p className="text-xs font-semibold text-ink-primary line-clamp-2">
+                      {r.question}
+                    </p>
+                    <div className="flex items-center gap-3 text-xs text-ink-muted font-mono tabular-nums">
                       <span>Iterations: {r.research_iterations}</span>
                       <span>&bull;</span>
-                      <span>Tool Calls: {r.tool_calls_used}</span>
+                      <span>Tools: {r.tool_calls_used}</span>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -511,47 +566,57 @@ export default function ResearchWorkspacePage() {
 
       {/* New Research Run Modal */}
       {showNewRunModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Start new research run"
+        >
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
             onClick={() => !isStartingRun && setShowNewRunModal(false)}
           />
-          <div className="relative w-full max-w-xl bg-[#0a0f1d] border border-slate-800 rounded-2xl shadow-2xl p-6 z-10">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center space-x-2">
-                <div className="h-8 w-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <h3 className="text-sm font-bold text-white">Start New Agentic Research</h3>
+          <div className="relative w-full max-w-xl bg-surface border border-hairline rounded-xl shadow-popover p-6 z-10 space-y-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-brand-ink" />
+                <h2 className="text-base font-bold text-ink-primary">
+                  Start New Equity Research
+                </h2>
               </div>
               <button
+                type="button"
                 onClick={() => setShowNewRunModal(false)}
                 disabled={isStartingRun}
-                className="text-slate-400 hover:text-white"
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-subtle"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <form onSubmit={handleStartRun} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-2">
-                  Research Question or Topic
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="new-research-question"
+                  className="block text-xs font-semibold text-ink-secondary"
+                >
+                  Company &amp; Research Focus
                 </label>
                 <textarea
+                  id="new-research-question"
                   rows={3}
                   value={newRunQuestion}
                   onChange={(e) => setNewRunQuestion(e.target.value)}
                   placeholder="e.g. Research NVIDIA: evaluate datacenter revenue sustainability, Blackwell GPU roadmap, and antitrust risks"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-subtle border border-hairline text-xs text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand resize-none"
                   required
                 />
               </div>
 
-              {/* Preset Prompts */}
-              <div>
-                <span className="block text-[11px] font-semibold text-slate-400 mb-1.5">
-                  Suggested Research Topics:
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-ink-secondary">
+                  Suggested Starting Inquiries
                 </span>
                 <div className="space-y-1.5">
                   {PRESET_RESEARCH_PROMPTS.map((prompt, idx) => (
@@ -559,33 +624,33 @@ export default function ResearchWorkspacePage() {
                       key={idx}
                       type="button"
                       onClick={() => setNewRunQuestion(prompt)}
-                      className="w-full text-left p-2 rounded-lg bg-slate-900/40 hover:bg-slate-900 border border-slate-800/80 hover:border-slate-700 text-[11px] text-slate-300 transition flex items-center justify-between group"
+                      className="w-full text-left px-3 py-2 rounded-lg bg-subtle hover:border-hairline-strong border border-hairline text-xs text-ink-secondary hover:text-ink-primary transition-colors flex items-center justify-between gap-2"
                     >
-                      <span className="truncate pr-2">{prompt}</span>
-                      <Zap className="h-3 w-3 text-blue-400 opacity-60 group-hover:opacity-100 shrink-0" />
+                      <span className="truncate">{prompt}</span>
+                      <Zap className="h-3.5 w-3.5 text-brand-ink shrink-0" />
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-800">
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-hairline">
                 <button
                   type="button"
                   onClick={() => setShowNewRunModal(false)}
                   disabled={isStartingRun}
-                  className="px-3.5 py-1.5 rounded-lg border border-slate-800 text-xs text-slate-400 hover:text-white transition"
+                  className="px-4 py-2 rounded-lg border border-hairline text-xs font-semibold text-ink-secondary hover:bg-subtle"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isStartingRun || !newRunQuestion.trim()}
-                  className="inline-flex items-center space-x-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white shadow-lg shadow-blue-500/20 transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-xs font-semibold text-white transition-colors disabled:opacity-50"
                 >
                   {isStartingRun ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Initiating...</span>
+                      <span>Starting...</span>
                     </>
                   ) : (
                     <>
@@ -599,6 +664,6 @@ export default function ResearchWorkspacePage() {
           </div>
         </div>
       )}
-    </div>
+    </AppShell>
   );
 }

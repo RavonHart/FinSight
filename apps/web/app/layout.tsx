@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { AuthProvider } from "@/components/auth-context";
+import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FinSight — AI Financial Research & Investment Learning",
-  description: "Production-style multi-user AI investment research, portfolio analysis, deterministic simulation, and financial learning platform.",
+  title: "FinSight — Financial Intelligence & Research Platform",
+  description:
+    "AI-assisted equity research with cited evidence, deterministic portfolio analytics, multi-scenario simulation, and plain-English financial clarity.",
 };
 
 export default function RootLayout({
@@ -13,9 +15,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="antialiased bg-[#090d16] text-slate-100 min-h-screen">
-        <AuthProvider>{children}</AuthProvider>
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body className="antialiased bg-canvas text-ink-primary min-h-screen font-sans selection:bg-brand selection:text-white">
+        <ThemeProvider>
+          <AuthProvider>{children}</AuthProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

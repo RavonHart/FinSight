@@ -9,9 +9,11 @@ export interface QuestionnaireOption {
 export interface QuestionnaireItem {
   id: string;
   category: string;
+  step_group?: number;
   title: string;
   description: string;
   why_it_matters: string;
+  example?: string | null;
   question_type?: "numeric" | "select" | string;
   input_type?: "number" | "select" | "currency" | string;
   options?: QuestionnaireOption[];
@@ -19,18 +21,29 @@ export interface QuestionnaireItem {
   min_value?: number;
   max_value?: number;
   step?: number;
-  unit?: string;
+  unit?: string | null;
   required?: boolean;
 }
 
-export interface JevDimensionSummary {
+export interface JevDimensionBreakdown {
   question_id: string;
-  result_type: string;
-  choice_value?: string;
-  score_value?: number;
+  dimension_name: string;
+  judgment: string;
+  probabilities: Record<string, number>;
   confidence: number;
-  probabilities?: Record<string, number>;
-  model_version: string;
+  description: string;
+}
+
+export interface FinancialHealthSummary {
+  monthly_income?: string | number | null;
+  monthly_expenses?: string | number | null;
+  total_debt?: string | number | null;
+  monthly_debt_payment?: string | number | null;
+  monthly_surplus?: string | number | null;
+  savings_rate_pct?: number | null;
+  debt_to_income_pct?: number | null;
+  target_emergency_fund?: string | number | null;
+  consistency_warnings?: string[];
 }
 
 export interface FinancialProfile {
@@ -45,24 +58,39 @@ export interface FinancialProfile {
   investable_capital: string;
   monthly_contribution: string;
   experience_level: string;
-  esg_preference?: string;
-  tax_bracket?: string;
-  loss_tolerance_pct?: string;
+  financial_health?: FinancialHealthSummary | null;
+  consistency_warnings?: string[];
   created_at: string;
   updated_at: string;
 }
 
 export interface ProfileAssessment {
   id: string;
-  user_id: string;
-  profile_id?: string;
+  financial_profile_id?: string;
+  user_id?: string;
   assessment_version: number;
   confidence: number;
-  routing_action: "continue" | "gather_more_evidence" | "request_clarification" | "mark_insufficient";
-  reason: string;
-  follow_up_prompt?: string;
-  jev_dimensions: Record<string, JevDimensionSummary>;
+  routing_action: "continue" | "gather_more_evidence" | "request_clarification" | "mark_insufficient" | string;
+  routing_reason?: string;
+  reason?: string;
+  follow_up_prompt?: string | null;
+  jev_dimensions: JevDimensionBreakdown[];
+  answers_summary?: Record<string, any>;
+  consistency_warnings?: string[];
   created_at: string;
+}
+
+export interface ProfileUpdatePayload {
+  investable_capital?: number | string;
+  monthly_contribution?: number | string;
+  monthly_income?: number | string;
+  monthly_expenses?: number | string;
+  total_debt?: number | string;
+  monthly_debt_payment?: number | string;
+  investment_horizon?: string;
+  primary_goal?: string;
+  experience_level?: string;
+  liquidity_requirement?: string;
 }
 
 export interface ProfileWithAssessment {
@@ -75,11 +103,10 @@ export interface FinancialGoal {
   user_id: string;
   name: string;
   type: string;
-  target_amount: string;
-  current_amount: string;
-  target_date: string;
+  target_amount?: string | null;
+  target_date?: string | null;
   priority: number;
-  status: string;
+  status?: string;
   created_at: string;
   updated_at: string;
 }
@@ -129,7 +156,7 @@ export async function getLatestAssessment(): Promise<ProfileAssessment | null> {
   return res.json();
 }
 
-export async function updateProfile(data: Partial<FinancialProfile>): Promise<FinancialProfile> {
+export async function updateProfile(data: ProfileUpdatePayload): Promise<FinancialProfile> {
   const res = await fetchWithAuth("/api/v1/profile", {
     method: "PUT",
     body: JSON.stringify(data),

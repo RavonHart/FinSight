@@ -14,6 +14,9 @@ class ResearchState(TypedDict, total=False):
     run_id: str
     question: str
     ticker: Optional[str]
+    cik: Optional[str]
+    company_name: Optional[str]
+    resolution_method: Optional[str]
 
     user_profile: Dict[str, Any]
     portfolio_context: Dict[str, Any]
@@ -24,6 +27,7 @@ class ResearchState(TypedDict, total=False):
     sources: List[Dict[str, Any]]
     evidence: List[Dict[str, Any]]
     claims: List[Dict[str, Any]]
+    data_gaps: List[str]
 
     financial_analysis: Dict[str, Any]
     market_analysis: Dict[str, Any]
@@ -38,6 +42,7 @@ class ResearchState(TypedDict, total=False):
 
     quality_checks: Dict[str, Any]
     report: Dict[str, Any]
+    citation_audit: Dict[str, Any]
     errors: List[str]
     status: str
 

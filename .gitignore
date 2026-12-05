@@ -39,6 +39,7 @@ coverage/
 out/
 build/
 .turbo/
+*.tsbuildinfo
 
 # OS / Editor
 .DS_Store

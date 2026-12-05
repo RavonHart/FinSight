@@ -1,40 +1,38 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
+  Award,
   BookOpen,
   Brain,
   CheckCircle2,
-  XCircle,
-  HelpCircle,
-  Sparkles,
-  Sliders,
-  DollarSign,
-  TrendingUp,
-  Percent,
-  Send,
   MessageSquare,
-  AlertTriangle,
   RotateCcw,
-  Award,
-  Layers,
-  Info,
-  Clock,
+  Send,
   ShieldCheck,
-  RefreshCw,
+  Sliders,
+  XCircle,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
+import { AppShell } from "@/components/app-shell";
 import {
-  getLearningModule,
-  submitQuiz,
-  getQuizHistory,
-  askAITutor,
+  ErrorBanner,
+  LoadingState,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
+import {
+  AITutorResponse,
   LearningModuleDetail,
   QuizAttemptResponse,
-  AITutorResponse,
+  askAITutor,
+  getLearningModule,
+  getQuizHistory,
+  submitQuiz,
 } from "@/lib/learning";
 
 export default function LearningLessonPage() {
@@ -43,36 +41,40 @@ export default function LearningLessonPage() {
   const slug = params?.slug as string;
   const { user, isLoading: authLoading } = useAuth();
 
-  // Module state
   const [module, setModule] = useState<LearningModuleDetail | null>(null);
-  const [activeTab, setActiveTab] = useState<"lesson" | "tutor" | "quiz">("lesson");
-  const [explanationMode, setExplanationMode] = useState<"standard" | "eli5" | "quant">("standard");
+  const [activeTab, setActiveTab] = useState<"lesson" | "tutor" | "quiz">(
+    "lesson"
+  );
+  const [explanationMode, setExplanationMode] = useState<
+    "standard" | "eli5" | "quant"
+  >("standard");
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Quiz state
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+  const [selectedAnswers, setSelectedAnswers] = useState<
+    Record<string, number>
+  >({});
   const [isSubmittingQuiz, setIsSubmittingQuiz] = useState<boolean>(false);
-  const [quizResult, setQuizResult] = useState<QuizAttemptResponse | null>(null);
-  const [quizHistory, setQuizHistory] = useState<QuizAttemptResponse[]>([]);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [quizResult, setQuizResult] = useState<QuizAttemptResponse | null>(
+    null
+  );
 
-  // AI Tutor state
   const [tutorQuery, setTutorQuery] = useState<string>("");
-  const [tutorMode, setTutorMode] = useState<"clarify" | "eli5" | "quant" | "profile_context" | "quiz_help">("clarify");
+  const [tutorMode, setTutorMode] = useState<
+    "clarify" | "eli5" | "quant" | "profile_context" | "quiz_help"
+  >("clarify");
   const [isTutorLoading, setIsTutorLoading] = useState<boolean>(false);
   const [chatMessages, setChatMessages] = useState<
     Array<{
       sender: "user" | "tutor";
       text: string;
-      mode?: string;
       concepts?: string[];
       followups?: string[];
-      profileApplied?: boolean;
       isAdvisoryRefusal?: boolean;
     }>
   >([]);
 
-  // Interactive sandbox state (compounding & fee drag calculator)
   const [sandboxMonthly, setSandboxMonthly] = useState<number>(500);
   const [sandboxYears, setSandboxYears] = useState<number>(20);
   const [sandboxReturn, setSandboxReturn] = useState<number>(8.0);
@@ -92,14 +94,12 @@ export default function LearningLessonPage() {
       const data = await getLearningModule(slug);
       setModule(data);
 
-      // Load quiz history
       const history = await getQuizHistory(slug).catch(() => []);
-      setQuizHistory(history);
       if (history.length > 0) {
         setQuizResult(history[0]);
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to load lesson");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load lesson");
     } finally {
       setIsLoading(false);
     }
@@ -111,11 +111,11 @@ export default function LearningLessonPage() {
     }
   }, [user, slug]);
 
-  // Handle quiz submission
   const handleQuizSubmit = async () => {
     if (!module || !slug) return;
+    setQuizError(null);
     if (Object.keys(selectedAnswers).length < module.quiz_questions.length) {
-      alert("Please answer all questions before submitting.");
+      setQuizError("Please answer all questions before submitting.");
       return;
     }
 
@@ -123,32 +123,38 @@ export default function LearningLessonPage() {
     try {
       const result = await submitQuiz(slug, selectedAnswers);
       setQuizResult(result);
-      setQuizHistory((prev) => [result, ...prev]);
-      // Update local module progress
       setModule((prev) =>
         prev
           ? {
               ...prev,
               completed: result.passed || prev.completed,
-              progress: result.passed ? 100 : Math.max(Number(prev.progress), 75),
-              best_score: Math.max(Number(prev.best_score || 0), Number(result.score)),
+              progress: result.passed
+                ? 100
+                : Math.max(Number(prev.progress), 75),
+              best_score: Math.max(
+                Number(prev.best_score || 0),
+                Number(result.score)
+              ),
             }
           : null
       );
-    } catch (err: any) {
-      alert(err.message || "Quiz submission failed");
+    } catch (err: unknown) {
+      setQuizError(
+        err instanceof Error ? err.message : "Quiz submission failed."
+      );
     } finally {
       setIsSubmittingQuiz(false);
     }
   };
 
-  // Handle AI Tutor query
-  const handleAskTutor = async (queryText?: string, modeOverride?: any) => {
+  const handleAskTutor = async (
+    queryText?: string,
+    modeOverride?: "clarify" | "eli5" | "quant" | "profile_context"
+  ) => {
     const q = queryText || tutorQuery;
     const m = modeOverride || tutorMode;
     if (!q.trim() || !slug) return;
 
-    // Add user message
     setChatMessages((prev) => [...prev, { sender: "user", text: q }]);
     if (!queryText) setTutorQuery("");
     setIsTutorLoading(true);
@@ -160,19 +166,19 @@ export default function LearningLessonPage() {
         {
           sender: "tutor",
           text: res.explanation,
-          mode: res.mode,
           concepts: res.concepts_referenced,
           followups: res.suggested_followups,
-          profileApplied: res.profile_context_applied,
           isAdvisoryRefusal: res.is_advisory_refusal,
         },
       ]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setChatMessages((prev) => [
         ...prev,
         {
           sender: "tutor",
-          text: `⚠️ Error from AI Tutor: ${err.message || "Could not retrieve response."}`,
+          text: `Could not retrieve AI Tutor response: ${
+            err instanceof Error ? err.message : "Please try again."
+          }`,
         },
       ]);
     } finally {
@@ -180,221 +186,188 @@ export default function LearningLessonPage() {
     }
   };
 
-  // Calculate sandbox results
-  const computeSandbox = () => {
-    const rNet = (sandboxReturn - sandboxFee) / 100 / 12;
-    const rGross = sandboxReturn / 100 / 12;
-    const nMonths = sandboxYears * 12;
+  const rNet = (sandboxReturn - sandboxFee) / 100 / 12;
+  const rGross = sandboxReturn / 100 / 12;
+  const nMonths = sandboxYears * 12;
+  const netBalance = Math.round(
+    sandboxMonthly * ((Math.pow(1 + rNet, nMonths) - 1) / (rNet || 0.0001))
+  );
+  const grossBalance = Math.round(
+    sandboxMonthly * ((Math.pow(1 + rGross, nMonths) - 1) / (rGross || 0.0001))
+  );
+  const totalContributed = sandboxMonthly * nMonths;
+  const feeLoss = Math.max(0, Math.round(grossBalance - netBalance));
 
-    const netBalance =
-      sandboxMonthly * ((Math.pow(1 + rNet, nMonths) - 1) / (rNet || 0.0001));
-    const grossBalance =
-      sandboxMonthly * ((Math.pow(1 + rGross, nMonths) - 1) / (rGross || 0.0001));
-    const totalContributed = sandboxMonthly * nMonths;
-    const feeLoss = Math.max(0, grossBalance - netBalance);
-
-    return {
-      netBalance: Math.round(netBalance),
-      grossBalance: Math.round(grossBalance),
-      totalContributed,
-      feeLoss: Math.round(feeLoss),
-    };
-  };
-
-  const sandboxCalc = computeSandbox();
-
-  if (isLoading) {
+  if (authLoading || isLoading) {
     return (
-      <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col items-center justify-center space-y-4">
-        <RefreshCw className="h-8 w-8 animate-spin text-amber-400" />
-        <p className="text-sm text-slate-400">Loading interactive lesson...</p>
-      </div>
+      <AppShell>
+        <LoadingState message="Loading interactive lesson..." />
+      </AppShell>
     );
   }
 
   if (error || !module) {
     return (
-      <div className="min-h-screen bg-[#090d16] text-slate-100 p-8 flex flex-col items-center justify-center space-y-4">
-        <div className="p-6 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-rose-300 max-w-md text-center">
-          <p className="font-bold">Error loading module</p>
-          <p className="text-xs mt-1 text-slate-400">{error || "Module not found"}</p>
+      <AppShell>
+        <div className="space-y-4">
+          <ErrorBanner
+            message={error || "Module not found"}
+            onRetry={loadModuleData}
+          />
           <Link
             href="/app/learning"
-            className="mt-4 inline-flex items-center space-x-1.5 text-xs font-semibold text-amber-400 hover:underline"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-ink hover:underline"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-4 w-4" />
             <span>Return to Learning Hub</span>
           </Link>
         </div>
-      </div>
+      </AppShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col">
-      {/* Header */}
-      <header className="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur-md sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-4">
-            <Link
-              href="/app/learning"
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
-              title="Back to Learning Hub"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </Link>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                  {module.category}
-                </span>
-                <span className="text-[10px] uppercase font-bold text-slate-400">
-                  {module.difficulty}
-                </span>
-                {module.completed && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center space-x-1">
-                    <CheckCircle2 className="h-3 w-3" />
-                    <span>Mastered</span>
-                  </span>
-                )}
-              </div>
-              <h1 className="text-sm sm:text-base font-extrabold text-white truncate max-w-sm sm:max-w-md">
-                {module.title}
-              </h1>
-            </div>
-          </div>
-
-          {/* Tab Navigation */}
-          <div className="flex items-center space-x-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
-            <button
-              onClick={() => setActiveTab("lesson")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition ${
-                activeTab === "lesson"
-                  ? "bg-amber-500 text-slate-950 shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Lesson</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("tutor")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition ${
-                activeTab === "tutor"
-                  ? "bg-amber-500 text-slate-950 shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <Brain className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">AI Tutor</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("quiz")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition ${
-                activeTab === "quiz"
-                  ? "bg-amber-500 text-slate-950 shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <Award className="h-3.5 w-3.5" />
-              <span>Quiz</span>
-              {module.best_score && (
-                <span className="ml-1 text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-amber-300">
-                  {module.best_score}%
-                </span>
-              )}
-            </button>
-          </div>
+    <AppShell>
+      <div className="space-y-6">
+        <div className="flex items-center justify-between gap-4">
+          <Link
+            href="/app/learning"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-muted hover:text-ink-primary transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Back to Learning Hub</span>
+          </Link>
         </div>
-      </header>
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <PageHeader
+          title={module.title}
+          description={module.summary}
+          meta={
+            <>
+              <StatusBadge>{module.category}</StatusBadge>
+              <StatusBadge>{module.difficulty}</StatusBadge>
+              {module.completed && (
+                <StatusBadge tone="positive">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Mastered</span>
+                </StatusBadge>
+              )}
+            </>
+          }
+          actions={
+            <div
+              role="tablist"
+              aria-label="Lesson views"
+              className="flex items-center gap-1 bg-subtle p-1 rounded-lg border border-hairline"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "lesson"}
+                onClick={() => setActiveTab("lesson")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  activeTab === "lesson"
+                    ? "bg-surface text-ink-primary shadow-card"
+                    : "text-ink-muted hover:text-ink-primary"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Lesson</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "tutor"}
+                onClick={() => setActiveTab("tutor")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  activeTab === "tutor"
+                    ? "bg-surface text-ink-primary shadow-card"
+                    : "text-ink-muted hover:text-ink-primary"
+                }`}
+              >
+                <Brain className="h-3.5 w-3.5" />
+                <span>AI Tutor</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "quiz"}
+                onClick={() => setActiveTab("quiz")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  activeTab === "quiz"
+                    ? "bg-surface text-ink-primary shadow-card"
+                    : "text-ink-muted hover:text-ink-primary"
+                }`}
+              >
+                <Award className="h-3.5 w-3.5" />
+                <span>
+                  Quiz{module.best_score ? ` (${module.best_score}%)` : ""}
+                </span>
+              </button>
+            </div>
+          }
+        />
+
         {/* TAB 1: LESSON */}
         {activeTab === "lesson" && (
-          <div className="space-y-8">
-            {/* "Explain This Differently" Pill Switcher (§29) */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl border border-slate-800 bg-slate-900/40">
-              <div className="flex items-center space-x-2 text-xs text-slate-400">
-                <Sparkles className="h-4 w-4 text-amber-400" />
-                <span className="font-semibold text-white">Pedagogical Lens:</span>
-                <span>Choose how you prefer this concept explained</span>
-              </div>
-              <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800/80">
-                <button
-                  onClick={() => setExplanationMode("standard")}
-                  className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
-                    explanationMode === "standard"
-                      ? "bg-amber-500 text-slate-950 font-bold"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  Core Concept
-                </button>
-                <button
-                  onClick={() => setExplanationMode("eli5")}
-                  className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
-                    explanationMode === "eli5"
-                      ? "bg-amber-500 text-slate-950 font-bold"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  ELI5 / Analogy
-                </button>
-                <button
-                  onClick={() => setExplanationMode("quant")}
-                  className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
-                    explanationMode === "quant"
-                      ? "bg-amber-500 text-slate-950 font-bold"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  Quantitative Rigor
-                </button>
-              </div>
-            </div>
-
-            {/* Explanation Content Box */}
-            <div className="rounded-2xl border border-slate-800/80 bg-slate-900/30 p-6 md:p-8 space-y-6">
-              <div className="space-y-3">
-                <div className="flex items-center space-x-2 text-amber-400 text-xs font-bold uppercase tracking-wider">
-                  <BookOpen className="h-4 w-4" />
-                  <span>
-                    {explanationMode === "standard" && "Foundational Investment Theory"}
-                    {explanationMode === "eli5" && "Simplified Mental Model (ELI5)"}
-                    {explanationMode === "quant" && "Mathematical & Quantitative Formulation"}
-                  </span>
+          <div className="space-y-6">
+            <div className="rounded-xl border border-hairline bg-surface shadow-card divide-y divide-hairline overflow-hidden">
+              <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-subtle">
+                <span className="text-xs font-semibold text-ink-secondary">
+                  Explanation Depth
+                </span>
+                <div className="flex items-center gap-1 bg-surface p-1 rounded-lg border border-hairline">
+                  {(
+                    [
+                      { id: "standard", label: "Core Concept" },
+                      { id: "eli5", label: "Everyday Analogy" },
+                      { id: "quant", label: "Quantitative Rigor" },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setExplanationMode(mode.id)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                        explanationMode === mode.id
+                          ? "bg-brand text-white"
+                          : "text-ink-muted hover:text-ink-primary"
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-white leading-snug">
-                  {module.title}
-                </h2>
-                <div className="text-sm text-slate-300 leading-relaxed space-y-4 whitespace-pre-line">
+              </div>
+
+              <div className="p-6 space-y-5">
+                <div className="max-w-[68ch] text-sm sm:text-base text-ink-secondary leading-relaxed whitespace-pre-line">
                   {explanationMode === "standard" && module.concept}
                   {explanationMode === "eli5" && module.eli5}
                   {explanationMode === "quant" && module.quant}
                 </div>
               </div>
 
-              {/* Real World Example */}
-              <div className="rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-5 space-y-2">
-                <div className="flex items-center space-x-2 text-cyan-400 text-xs font-bold uppercase tracking-wider">
-                  <TrendingUp className="h-4 w-4" />
-                  <span>Institutional Case Study &amp; Historical Context</span>
-                </div>
-                <p className="text-xs sm:text-sm text-cyan-100/90 leading-relaxed whitespace-pre-line">
+              <div className="p-6 bg-subtle space-y-2">
+                <h2 className="text-xs font-bold text-brand-ink">
+                  Practical Context &amp; Case Study
+                </h2>
+                <p className="text-sm text-ink-primary leading-relaxed max-w-[68ch] whitespace-pre-line">
                   {module.example}
                 </p>
               </div>
 
-              {/* Key Takeaways */}
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5 space-y-3">
-                <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Core Principles to Remember
-                </h4>
+              <div className="p-6 space-y-3">
+                <h2 className="text-xs font-bold text-ink-secondary uppercase tracking-wider">
+                  Key Takeaways
+                </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {module.key_takeaways.map((item, idx) => (
-                    <div key={idx} className="flex items-start space-x-2 text-xs text-slate-300">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <div
+                      key={idx}
+                      className="flex items-start gap-2 text-xs text-ink-secondary leading-relaxed"
+                    >
+                      <CheckCircle2 className="h-4 w-4 text-positive shrink-0 mt-0.5" />
                       <span>{item}</span>
                     </div>
                   ))}
@@ -402,141 +375,171 @@ export default function LearningLessonPage() {
               </div>
             </div>
 
-            {/* Embedded Interactive Concept Sandbox (§29 Visual Explanation) */}
-            <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-6 md:p-8 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center space-x-2 text-indigo-400 text-xs font-bold uppercase tracking-wider">
-                    <Sliders className="h-4 w-4" />
-                    <span>Interactive Concept Visualizer</span>
-                  </div>
-                  <h3 className="text-lg font-bold text-white mt-1">
-                    Compound Growth &amp; Expense Drag Simulator
-                  </h3>
+            {/* Interactive Compound Growth & Fee Drag Sandbox */}
+            <section className="rounded-xl border border-hairline bg-surface p-6 shadow-card space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-hairline pb-4">
+                <div className="flex items-center gap-2">
+                  <Sliders className="h-4 w-4 text-brand-ink" />
+                  <h2 className="text-base font-bold text-ink-primary">
+                    Interactive Fee Drag &amp; Compounding Explorer
+                  </h2>
                 </div>
-                <div className="text-xs text-slate-400">
-                  Instant mathematical feedback
-                </div>
+                <span className="text-xs text-ink-muted">
+                  Updates live as you adjust sliders
+                </span>
               </div>
 
-              {/* Sliders Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                  <div className="flex justify-between text-xs text-slate-400">
-                    <span>Monthly Addition</span>
-                    <span className="font-semibold text-white">${sandboxMonthly}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                <div>
+                  <div className="flex justify-between text-xs mb-2">
+                    <label
+                      htmlFor="sb-monthly"
+                      className="font-semibold text-ink-secondary"
+                    >
+                      Monthly Addition
+                    </label>
+                    <span className="font-mono tabular-nums font-bold text-ink-primary">
+                      ${sandboxMonthly}
+                    </span>
                   </div>
                   <input
+                    id="sb-monthly"
                     type="range"
                     min="100"
                     max="3000"
                     step="100"
                     value={sandboxMonthly}
                     onChange={(e) => setSandboxMonthly(Number(e.target.value))}
-                    className="w-full accent-amber-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                    className="w-full accent-brand cursor-pointer"
                   />
                 </div>
 
-                <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                  <div className="flex justify-between text-xs text-slate-400">
-                    <span>Horizon (Years)</span>
-                    <span className="font-semibold text-white">{sandboxYears} yrs</span>
+                <div>
+                  <div className="flex justify-between text-xs mb-2">
+                    <label
+                      htmlFor="sb-years"
+                      className="font-semibold text-ink-secondary"
+                    >
+                      Years
+                    </label>
+                    <span className="font-mono tabular-nums font-bold text-ink-primary">
+                      {sandboxYears} yrs
+                    </span>
                   </div>
                   <input
+                    id="sb-years"
                     type="range"
                     min="5"
                     max="40"
                     step="1"
                     value={sandboxYears}
                     onChange={(e) => setSandboxYears(Number(e.target.value))}
-                    className="w-full accent-amber-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                    className="w-full accent-brand cursor-pointer"
                   />
                 </div>
 
-                <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                  <div className="flex justify-between text-xs text-slate-400">
-                    <span>Gross Return</span>
-                    <span className="font-semibold text-white">{sandboxReturn}%</span>
+                <div>
+                  <div className="flex justify-between text-xs mb-2">
+                    <label
+                      htmlFor="sb-return"
+                      className="font-semibold text-ink-secondary"
+                    >
+                      Gross Return
+                    </label>
+                    <span className="font-mono tabular-nums font-bold text-positive">
+                      {sandboxReturn}%
+                    </span>
                   </div>
                   <input
+                    id="sb-return"
                     type="range"
                     min="3.0"
                     max="14.0"
                     step="0.5"
                     value={sandboxReturn}
                     onChange={(e) => setSandboxReturn(Number(e.target.value))}
-                    className="w-full accent-emerald-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                    className="w-full accent-positive cursor-pointer"
                   />
                 </div>
 
-                <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                  <div className="flex justify-between text-xs text-slate-400">
-                    <span>Expense Fee Drag</span>
-                    <span className="font-semibold text-rose-400">{sandboxFee}%</span>
+                <div>
+                  <div className="flex justify-between text-xs mb-2">
+                    <label
+                      htmlFor="sb-fee"
+                      className="font-semibold text-ink-secondary"
+                    >
+                      Expense Fee Drag
+                    </label>
+                    <span className="font-mono tabular-nums font-bold text-danger">
+                      {sandboxFee}%
+                    </span>
                   </div>
                   <input
+                    id="sb-fee"
                     type="range"
                     min="0.05"
                     max="2.5"
                     step="0.05"
                     value={sandboxFee}
                     onChange={(e) => setSandboxFee(Number(e.target.value))}
-                    className="w-full accent-rose-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                    className="w-full accent-danger cursor-pointer"
                   />
                 </div>
               </div>
 
-              {/* Dynamic Math Results Box */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 bg-slate-950/80 p-5 rounded-xl border border-slate-800/80">
-                <div className="text-center sm:text-left">
-                  <span className="text-[11px] text-slate-400">Total Out-of-Pocket</span>
-                  <div className="text-lg font-bold text-slate-200 mt-0.5">
-                    ${sandboxCalc.totalContributed.toLocaleString()}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-subtle p-4 rounded-lg text-xs">
+                <div>
+                  <span className="text-ink-muted">Total Contributed</span>
+                  <div className="text-base font-bold font-mono tabular-nums text-ink-primary mt-0.5">
+                    ${totalContributed.toLocaleString()}
                   </div>
                 </div>
-                <div className="text-center sm:text-left">
-                  <span className="text-[11px] text-slate-400">Gross Wealth (0% Fee)</span>
-                  <div className="text-lg font-bold text-cyan-400 mt-0.5">
-                    ${sandboxCalc.grossBalance.toLocaleString()}
+                <div>
+                  <span className="text-ink-muted">Gross (0% Fee)</span>
+                  <div className="text-base font-bold font-mono tabular-nums text-brand-ink mt-0.5">
+                    ${grossBalance.toLocaleString()}
                   </div>
                 </div>
-                <div className="text-center sm:text-left">
-                  <span className="text-[11px] text-slate-400">Net Ending Balance</span>
-                  <div className="text-lg font-bold text-emerald-400 mt-0.5">
-                    ${sandboxCalc.netBalance.toLocaleString()}
+                <div>
+                  <span className="text-ink-muted">Net Ending Value</span>
+                  <div className="text-base font-bold font-mono tabular-nums text-positive mt-0.5">
+                    ${netBalance.toLocaleString()}
                   </div>
                 </div>
-                <div className="text-center sm:text-left">
-                  <span className="text-[11px] text-rose-400">Cumulative Fee Drag Loss</span>
-                  <div className="text-lg font-bold text-rose-400 mt-0.5">
-                    -${sandboxCalc.feeLoss.toLocaleString()}
+                <div>
+                  <span className="text-ink-muted">Fee Drag Cost</span>
+                  <div className="text-base font-bold font-mono tabular-nums text-danger mt-0.5">
+                    -${feeLoss.toLocaleString()}
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* Bottom Action Footer */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-5 rounded-2xl border border-slate-800 bg-slate-900/50">
-              <div className="flex items-center space-x-3">
-                <ShieldCheck className="h-5 w-5 text-emerald-400" />
-                <span className="text-xs text-slate-300">
-                  Ready to test your comprehension or ask the AI Tutor questions?
+            {/* Bottom Navigation Prompt */}
+            <div className="rounded-xl border border-hairline bg-surface p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-card">
+              <div className="flex items-center gap-2.5 text-xs text-ink-secondary">
+                <ShieldCheck className="h-4 w-4 text-positive shrink-0" />
+                <span>
+                  Test your understanding or ask the AI Tutor follow-up
+                  questions.
                 </span>
               </div>
-              <div className="flex items-center space-x-3 w-full sm:w-auto">
+              <div className="flex items-center gap-2.5 w-full sm:w-auto">
                 <button
+                  type="button"
                   onClick={() => setActiveTab("tutor")}
-                  className="flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-bold border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition flex items-center justify-center space-x-1.5"
+                  className="flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-semibold border border-hairline bg-subtle hover:border-hairline-strong text-ink-primary transition-colors flex items-center justify-center gap-1.5"
                 >
-                  <Brain className="h-4 w-4 text-amber-400" />
+                  <Brain className="h-4 w-4 text-brand-ink" />
                   <span>Ask AI Tutor</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setActiveTab("quiz")}
-                  className="flex-1 sm:flex-initial px-5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition flex items-center justify-center space-x-1.5 shadow-md shadow-amber-500/20"
+                  className="flex-1 sm:flex-initial px-5 py-2 rounded-lg text-xs font-semibold bg-brand hover:bg-brand-hover text-white transition-colors flex items-center justify-center gap-1.5"
                 >
                   <Award className="h-4 w-4" />
-                  <span>Take Knowledge Quiz</span>
+                  <span>Take Quiz</span>
                 </button>
               </div>
             </div>
@@ -545,106 +548,78 @@ export default function LearningLessonPage() {
 
         {/* TAB 2: AI TUTOR */}
         {activeTab === "tutor" && (
-          <div className="space-y-6">
-            {/* Tutor Controls Header */}
-            <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/40 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center space-x-3">
-                  <div className="h-10 w-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                    <Brain className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-white">
-                      FinSight AI Financial Tutor
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      Grounded in {module.title} • Personalized with your risk profile
-                    </p>
-                  </div>
-                </div>
-
-                {/* Tutoring Style Mode selector */}
-                <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800/80">
-                  <button
-                    onClick={() => setTutorMode("clarify")}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition ${
-                      tutorMode === "clarify"
-                        ? "bg-amber-500 text-slate-950 font-bold"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    Clarify
-                  </button>
-                  <button
-                    onClick={() => setTutorMode("eli5")}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition ${
-                      tutorMode === "eli5"
-                        ? "bg-amber-500 text-slate-950 font-bold"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    ELI5
-                  </button>
-                  <button
-                    onClick={() => setTutorMode("quant")}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition ${
-                      tutorMode === "quant"
-                        ? "bg-amber-500 text-slate-950 font-bold"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    Quant
-                  </button>
-                  <button
-                    onClick={() => setTutorMode("profile_context")}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition ${
-                      tutorMode === "profile_context"
-                        ? "bg-amber-500 text-slate-950 font-bold"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    Profile Lens
-                  </button>
-                </div>
+          <div className="rounded-xl border border-hairline bg-surface shadow-card divide-y divide-hairline overflow-hidden">
+            <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-ink-primary">
+                  FinSight AI Financial Tutor
+                </h2>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Grounded in {module.title} and calibrated to your experience
+                  level
+                </p>
               </div>
 
-              {/* Quick Prompts Chips */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                <span className="text-[11px] text-slate-500 shrink-0 font-medium">Quick Prompts:</span>
-                {[
-                  `How does ${module.title} protect my wealth?`,
-                  "Explain this like I'm 5 with an analogy",
-                  "What is the mathematical equation?",
-                  "How does this relate to my risk profile?",
-                  "What is the biggest rookie mistake?",
-                ].map((promptText, idx) => (
+              <div className="flex items-center gap-1 bg-subtle p-1 rounded-lg border border-hairline">
+                {(
+                  [
+                    { id: "clarify", label: "Clarify" },
+                    { id: "eli5", label: "Analogy" },
+                    { id: "quant", label: "Quant" },
+                    { id: "profile_context", label: "Profile Lens" },
+                  ] as const
+                ).map((m) => (
                   <button
-                    key={idx}
-                    onClick={() => handleAskTutor(promptText)}
-                    className="whitespace-nowrap px-3 py-1 rounded-lg text-xs bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition"
+                    key={m.id}
+                    type="button"
+                    onClick={() => setTutorMode(m.id)}
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                      tutorMode === m.id
+                        ? "bg-brand text-white"
+                        : "text-ink-muted hover:text-ink-primary"
+                    }`}
                   >
-                    {promptText}
+                    {m.label}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Conversation Window */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-6 min-h-[380px] flex flex-col justify-between space-y-6">
+            <div className="px-5 py-3 bg-subtle flex items-center gap-2 overflow-x-auto">
+              <span className="text-xs font-semibold text-ink-muted shrink-0">
+                Try asking:
+              </span>
+              {[
+                `How does ${module.title} protect my wealth?`,
+                "Explain this with an everyday analogy",
+                "What is the mathematical formula?",
+                "How does this relate to my risk profile?",
+              ].map((promptText, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handleAskTutor(promptText)}
+                  className="whitespace-nowrap px-3 py-1.5 rounded-lg text-xs bg-surface border border-hairline hover:border-hairline-strong text-ink-secondary hover:text-ink-primary transition-colors"
+                >
+                  {promptText}
+                </button>
+              ))}
+            </div>
+
+            <div className="p-5 min-h-[340px] flex flex-col justify-between space-y-5">
               {chatMessages.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-3">
-                  <div className="h-12 w-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-                    <MessageSquare className="h-6 w-6" />
-                  </div>
-                  <h4 className="text-base font-bold text-white">Ask your AI Financial Tutor</h4>
-                  <p className="text-xs text-slate-400 max-w-md leading-relaxed">
-                    Have questions about {module.title}? Select a quick prompt above or type your
-                    question below to receive socratic explanations, numerical proofs, or personal
-                    risk alignment guidance.
+                <div className="flex-1 flex flex-col items-center justify-center text-center py-10 space-y-2">
+                  <MessageSquare className="h-7 w-7 text-brand-ink" />
+                  <h3 className="text-sm font-bold text-ink-primary">
+                    Ask a question about {module.title}
+                  </h3>
+                  <p className="text-xs text-ink-muted max-w-md leading-relaxed">
+                    Select a quick prompt above or ask anything below for clear,
+                    non-advisory educational explanations.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-6">
+                <div className="space-y-4">
                   {chatMessages.map((msg, index) => (
                     <div
                       key={index}
@@ -653,92 +628,71 @@ export default function LearningLessonPage() {
                       }`}
                     >
                       <div
-                        className={`max-w-2xl rounded-2xl p-4 text-xs sm:text-sm leading-relaxed ${
+                        className={`max-w-2xl rounded-xl p-4 text-xs sm:text-sm leading-relaxed ${
                           msg.sender === "user"
-                            ? "bg-amber-500 text-slate-950 font-medium"
-                            : "bg-slate-900 border border-slate-800 text-slate-200"
+                            ? "bg-brand text-white"
+                            : "bg-subtle border border-hairline text-ink-primary"
                         }`}
                       >
                         {msg.sender === "tutor" && msg.isAdvisoryRefusal && (
-                          <div className="mb-3 inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-bold">
-                            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                            <span>Advisory Boundary Intercepted (§32, §69)</span>
+                          <div className="mb-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-warning-tint text-warning border border-warning/30 text-xs font-bold">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            <span>Non-Advisory Educational Boundary</span>
                           </div>
                         )}
                         <div className="whitespace-pre-line">{msg.text}</div>
 
-                        {/* Concepts & Follow-ups for Tutor messages */}
-                        {msg.sender === "tutor" && msg.concepts && (
-                          <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap gap-1.5">
-                            {msg.concepts.map((c, i) => (
-                              <span
-                                key={i}
-                                className="text-[10px] px-2 py-0.5 rounded-md bg-slate-800 text-amber-300 border border-slate-700"
-                              >
-                                {c}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {msg.sender === "tutor" && msg.followups && msg.followups.length > 0 && (
-                          <div className="mt-3 pt-2 space-y-1">
-                            <span className="text-[10px] text-slate-500 font-semibold uppercase">
-                              Suggested Follow-ups:
-                            </span>
-                            <div className="flex flex-wrap gap-1.5 mt-1">
+                        {msg.sender === "tutor" &&
+                          msg.followups &&
+                          msg.followups.length > 0 && (
+                            <div className="mt-3 pt-3 border-t border-hairline flex flex-wrap gap-1.5">
                               {msg.followups.map((f, fi) => (
                                 <button
                                   key={fi}
+                                  type="button"
                                   onClick={() => handleAskTutor(f)}
-                                  className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-cyan-300 border border-cyan-500/20 transition text-left"
+                                  className="text-xs px-2.5 py-1 rounded-md bg-surface border border-hairline hover:border-brand text-brand-ink transition-colors text-left"
                                 >
                                   {f}
                                 </button>
                               ))}
                             </div>
-                          </div>
-                        )}
+                          )}
                       </div>
                     </div>
                   ))}
-
-                  {isTutorLoading && (
-                    <div className="flex items-center space-x-2 text-xs text-amber-400 bg-slate-900/60 p-3 rounded-xl border border-slate-800 w-fit">
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>AI Tutor is analyzing curriculum and formulating response...</span>
-                    </div>
-                  )}
                 </div>
               )}
 
-              {/* Chat Input Box */}
-              <div className="pt-4 border-t border-slate-800/80 space-y-2">
-                <div className="flex items-center space-x-2">
+              <div className="pt-4 border-t border-hairline space-y-2">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="tutor-question" className="sr-only">
+                    Question for AI Tutor
+                  </label>
                   <input
+                    id="tutor-question"
                     type="text"
                     value={tutorQuery}
                     onChange={(e) => setTutorQuery(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleAskTutor()}
-                    placeholder={`Ask anything about ${module.title}...`}
+                    placeholder={`Ask about ${module.title}...`}
                     disabled={isTutorLoading}
-                    className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
+                    className="flex-1 bg-subtle border border-hairline rounded-lg px-3.5 py-2.5 text-xs sm:text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand"
                   />
                   <button
+                    type="button"
                     onClick={() => handleAskTutor()}
                     disabled={isTutorLoading || !tutorQuery.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center space-x-1"
+                    className="px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-45 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Ask</span>
+                    <span>{isTutorLoading ? "Sending..." : "Ask"}</span>
                   </button>
                 </div>
-                <div className="text-[10px] text-slate-500 flex items-center space-x-1">
-                  <ShieldCheck className="h-3 w-3 text-slate-500" />
-                  <span>
-                    FinSight AI Tutor is educational (§32); not individualized financial advice.
-                  </span>
-                </div>
+                <p className="text-xs text-ink-muted">
+                  Educational tutor only &mdash; does not provide individualized
+                  buy/sell advice.
+                </p>
               </div>
             </div>
           </div>
@@ -747,100 +701,81 @@ export default function LearningLessonPage() {
         {/* TAB 3: QUIZ */}
         {activeTab === "quiz" && (
           <div className="space-y-6">
-            {/* Quiz Banner */}
-            <div className="p-6 rounded-2xl border border-slate-800 bg-slate-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="rounded-xl border border-hairline bg-surface p-5 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <div className="inline-flex items-center space-x-2 text-xs font-bold text-amber-400 uppercase tracking-wider">
-                  <Award className="h-4 w-4" />
-                  <span>Comprehension Knowledge Check</span>
-                </div>
-                <h3 className="text-xl font-bold text-white mt-1">
-                  {module.title} Quiz
-                </h3>
-                <p className="text-xs text-slate-400 mt-1">
-                  Pass with 70% or higher to mark this module as completed on your dashboard.
+                <h2 className="text-base font-bold text-ink-primary">
+                  {module.title} &mdash; Comprehension Check
+                </h2>
+                <p className="text-xs text-ink-muted mt-1">
+                  Score 70% or higher to mark this module complete.
                 </p>
               </div>
 
               {quizResult && (
-                <div
-                  className={`p-4 rounded-xl border text-center min-w-[160px] ${
-                    quizResult.passed
-                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-                      : "bg-rose-500/10 border-rose-500/30 text-rose-400"
-                  }`}
-                >
-                  <div className="text-2xl font-black">{quizResult.score}%</div>
-                  <div className="text-xs font-bold mt-0.5">
-                    {quizResult.passed ? "Passed ✓" : "Needs Review"}
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    {quizResult.correct_count} of {quizResult.total_questions} correct
-                  </div>
-                </div>
+                <StatusBadge tone={quizResult.passed ? "positive" : "danger"}>
+                  <span className="font-mono tabular-nums font-bold">
+                    {quizResult.score}% ({quizResult.correct_count}/
+                    {quizResult.total_questions}) &middot;{" "}
+                    {quizResult.passed ? "Passed" : "Needs Review"}
+                  </span>
+                </StatusBadge>
               )}
             </div>
 
-            {/* Questions Form */}
-            <div className="space-y-6">
+            {quizError && <ErrorBanner message={quizError} />}
+
+            <div className="rounded-xl border border-hairline bg-surface shadow-card divide-y divide-hairline overflow-hidden">
               {module.quiz_questions.map((q, qIndex) => {
-                const feedbackItem = quizResult?.feedback.find((f) => f.id === q.id);
+                const feedbackItem = quizResult?.feedback.find(
+                  (f) => f.id === q.id
+                );
                 const selectedIdx = selectedAnswers[q.id];
 
                 return (
-                  <div
-                    key={q.id}
-                    className={`rounded-2xl border p-6 space-y-4 transition ${
-                      feedbackItem
-                        ? feedbackItem.is_correct
-                          ? "border-emerald-500/40 bg-emerald-950/10"
-                          : "border-rose-500/40 bg-rose-950/10"
-                        : "border-slate-800 bg-slate-900/40"
-                    }`}
-                  >
+                  <div key={q.id} className="p-6 space-y-4">
                     <div className="flex items-start justify-between gap-4">
                       <div className="space-y-1">
-                        <span className="text-xs font-bold text-amber-400">
+                        <span className="text-xs font-mono font-bold text-brand-ink">
                           Question {qIndex + 1} of {module.quiz_questions.length}
                         </span>
-                        <h4 className="text-sm sm:text-base font-semibold text-white leading-snug">
+                        <h3 className="text-sm sm:text-base font-semibold text-ink-primary">
                           {q.question}
-                        </h4>
+                        </h3>
                       </div>
 
                       {feedbackItem && (
-                        <div className="shrink-0">
+                        <StatusBadge
+                          tone={feedbackItem.is_correct ? "positive" : "danger"}
+                        >
                           {feedbackItem.is_correct ? (
-                            <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>Correct</span>
-                            </span>
+                            <CheckCircle2 className="h-3.5 w-3.5" />
                           ) : (
-                            <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>Incorrect</span>
-                            </span>
+                            <XCircle className="h-3.5 w-3.5" />
                           )}
-                        </div>
+                          <span>
+                            {feedbackItem.is_correct ? "Correct" : "Incorrect"}
+                          </span>
+                        </StatusBadge>
                       )}
                     </div>
 
-                    {/* Options */}
-                    <div className="space-y-2 pt-2">
+                    <div className="space-y-2">
                       {q.options.map((optionText, optIdx) => {
                         const isChosen = selectedIdx === optIdx;
-                        let optionStyle = "border-slate-800 bg-slate-950/60 hover:bg-slate-800/60 text-slate-300";
+                        let optionStyle =
+                          "border-hairline bg-subtle hover:border-hairline-strong text-ink-primary";
 
                         if (feedbackItem) {
                           if (optIdx === feedbackItem.correct_index) {
-                            optionStyle = "border-emerald-500 bg-emerald-500/10 text-emerald-300 font-semibold";
+                            optionStyle =
+                              "border-positive bg-positive-tint text-positive font-semibold";
                           } else if (isChosen && !feedbackItem.is_correct) {
-                            optionStyle = "border-rose-500 bg-rose-500/10 text-rose-300";
-                          } else {
-                            optionStyle = "border-slate-800 bg-slate-950/40 opacity-60 text-slate-400";
+                            optionStyle =
+                              "border-danger bg-danger-tint text-danger";
                           }
                         } else if (isChosen) {
-                          optionStyle = "border-amber-500 bg-amber-500/10 text-white font-semibold";
+                          optionStyle =
+                            "border-brand bg-brand-tint text-brand-ink font-semibold";
                         }
 
                         return (
@@ -848,18 +783,15 @@ export default function LearningLessonPage() {
                             key={optIdx}
                             type="button"
                             onClick={() =>
-                              setSelectedAnswers((prev) => ({ ...prev, [q.id]: optIdx }))
+                              setSelectedAnswers((prev) => ({
+                                ...prev,
+                                [q.id]: optIdx,
+                              }))
                             }
                             disabled={isSubmittingQuiz}
-                            className={`w-full text-left p-3.5 rounded-xl border text-xs sm:text-sm flex items-center space-x-3 transition ${optionStyle}`}
+                            className={`w-full text-left p-3.5 rounded-lg border text-xs sm:text-sm flex items-center gap-3 transition-colors ${optionStyle}`}
                           >
-                            <span
-                              className={`h-6 w-6 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 border ${
-                                isChosen
-                                  ? "border-amber-400 bg-amber-500 text-slate-950"
-                                  : "border-slate-700 bg-slate-900 text-slate-400"
-                              }`}
-                            >
+                            <span className="h-6 w-6 rounded-full text-xs font-mono font-bold flex items-center justify-center shrink-0 border border-current">
                               {String.fromCharCode(65 + optIdx)}
                             </span>
                             <span className="flex-1">{optionText}</span>
@@ -868,61 +800,58 @@ export default function LearningLessonPage() {
                       })}
                     </div>
 
-                    {/* Explanation feedback */}
                     {feedbackItem && (
-                      <div className="mt-4 pt-3 border-t border-slate-800 text-xs text-slate-300 leading-relaxed bg-slate-950/40 p-3 rounded-xl border border-slate-800/80">
-                        <span className="font-bold text-amber-400">Explanation: </span>
+                      <div className="text-xs text-ink-secondary leading-relaxed bg-subtle p-3.5 rounded-lg border border-hairline">
+                        <strong className="text-ink-primary">
+                          Explanation:{" "}
+                        </strong>
                         {feedbackItem.explanation}
                       </div>
                     )}
                   </div>
                 );
               })}
-            </div>
 
-            {/* Quiz Submit Bar */}
-            <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/60 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="text-xs text-slate-400">
-                {Object.keys(selectedAnswers).length} of {module.quiz_questions.length} answered
-              </div>
-              <div className="flex items-center space-x-3 w-full sm:w-auto">
-                {quizResult && (
-                  <button
-                    onClick={() => {
-                      setSelectedAnswers({});
-                      setQuizResult(null);
-                    }}
-                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl text-xs font-bold border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition flex items-center justify-center space-x-1.5"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Reset &amp; Retake</span>
-                  </button>
-                )}
-                <button
-                  onClick={handleQuizSubmit}
-                  disabled={
-                    isSubmittingQuiz ||
-                    Object.keys(selectedAnswers).length < module.quiz_questions.length
-                  }
-                  className="flex-1 sm:flex-initial px-6 py-2.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center space-x-2 shadow-md shadow-amber-500/20"
-                >
-                  {isSubmittingQuiz ? (
-                    <>
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>Grading Answers...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Award className="h-4 w-4" />
-                      <span>Submit Quiz</span>
-                    </>
+              <div className="p-5 flex flex-col sm:flex-row items-center justify-between gap-4 bg-subtle">
+                <div className="text-xs text-ink-muted font-mono tabular-nums">
+                  {Object.keys(selectedAnswers).length} of{" "}
+                  {module.quiz_questions.length} answered
+                </div>
+                <div className="flex items-center gap-3 w-full sm:w-auto">
+                  {quizResult && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAnswers({});
+                        setQuizResult(null);
+                      }}
+                      className="flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-semibold border border-hairline bg-surface hover:bg-subtle text-ink-primary flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Retake</span>
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleQuizSubmit}
+                    disabled={
+                      isSubmittingQuiz ||
+                      Object.keys(selectedAnswers).length <
+                        module.quiz_questions.length
+                    }
+                    className="flex-1 sm:flex-initial px-5 py-2 rounded-lg text-xs font-semibold bg-brand hover:bg-brand-hover disabled:opacity-45 text-white flex items-center justify-center gap-1.5"
+                  >
+                    <Award className="h-4 w-4" />
+                    <span>
+                      {isSubmittingQuiz ? "Grading..." : "Submit Quiz"}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }

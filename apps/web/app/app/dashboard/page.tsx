@@ -1,274 +1,438 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  TrendingUp,
-  User,
-  ShieldCheck,
-  Briefcase,
-  Search,
-  BookOpen,
-  Eye,
-  LogOut,
-  Layers,
-  Sparkles,
   ArrowRight,
-  Loader2,
+  BookOpen,
+  Briefcase,
+  ChevronRight,
+  Compass,
+  Eye,
+  Plus,
+  Search,
   Sliders,
+  User,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
+import { AppShell } from "@/components/app-shell";
+import {
+  LoadingState,
+  MetricCell,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
+import { FinancialProfile, getProfile } from "@/lib/profile";
+import {
+  PortfolioAnalytics,
+  getPortfolioAnalytics,
+  listPortfolios,
+} from "@/lib/portfolio";
+import { ResearchRun, listProjects, listRuns } from "@/lib/research";
+import { listNotifications, listWatchlists } from "@/lib/watchlists";
+import { LearningSummary, getLearningSummary } from "@/lib/learning";
+
+function formatLabel(raw?: string | null): string {
+  if (!raw) return "—";
+  return raw
+    .replace(/_/g, " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { user, isLoading, logout } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
+
+  const [profile, setProfile] = useState<FinancialProfile | null>(null);
+  const [analytics, setAnalytics] = useState<PortfolioAnalytics | null>(null);
+  const [recentRuns, setRecentRuns] = useState<ResearchRun[]>([]);
+  const [watchlistCount, setWatchlistCount] = useState<number>(0);
+  const [unreadAlerts, setUnreadAlerts] = useState<number>(0);
+  const [learning, setLearning] = useState<LearningSummary | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState<boolean>(true);
 
   useEffect(() => {
-    if (!isLoading && !user) {
+    if (!isAuthLoading && !user) {
       router.push("/login");
     }
-  }, [user, isLoading, router]);
+  }, [user, isAuthLoading, router]);
 
-  if (isLoading || !user) {
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    async function loadOverview() {
+      setLoadingOverview(true);
+      try {
+        const [prof, ports, projs, wls, notifs, learn] = await Promise.all([
+          getProfile().catch(() => null),
+          listPortfolios().catch(() => []),
+          listProjects().catch(() => []),
+          listWatchlists().catch(() => []),
+          listNotifications(true).catch(() => ({
+            notifications: [],
+            total_unread: 0,
+          })),
+          getLearningSummary().catch(() => null),
+        ]);
+
+        if (!active) return;
+        setProfile(prof);
+        setWatchlistCount(wls.length);
+        setUnreadAlerts(notifs.total_unread || 0);
+        setLearning(learn);
+
+        const [firstAnalytics, firstRuns] = await Promise.all([
+          ports.length > 0
+            ? getPortfolioAnalytics(ports[0].id).catch(() => null)
+            : Promise.resolve(null),
+          projs.length > 0
+            ? listRuns(projs[0].id).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+
+        if (!active) return;
+        setAnalytics(firstAnalytics);
+        setRecentRuns(firstRuns.slice(0, 4));
+      } finally {
+        if (active) setLoadingOverview(false);
+      }
+    }
+    loadOverview();
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  if (isAuthLoading || !user) {
     return (
-      <div className="min-h-screen bg-[#090d16] flex items-center justify-center">
-        <Loader2 className="h-8 w-8 text-blue-500 animate-spin" />
+      <div className="min-h-screen bg-canvas flex items-center justify-center">
+        <LoadingState message="Loading your FinSight overview..." />
       </div>
     );
   }
 
-  const handleLogout = async () => {
-    await logout();
-    router.push("/login");
-  };
+  const totalValue = analytics
+    ? `$${Number(analytics.total_value).toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`
+    : "No portfolio";
+
+  const retPct =
+    analytics?.total_return_pct != null
+      ? Number(analytics.total_return_pct) * 100
+      : null;
+
+  const returnSublabel = analytics
+    ? retPct != null
+      ? `${retPct >= 0 ? "+" : ""}${retPct.toFixed(2)}% total return · ${analytics.holdings_count} holdings`
+      : `${analytics.holdings_count} holdings tracked`
+    : "Create a portfolio to track live valuations";
+
+  const returnTone: "default" | "positive" | "danger" =
+    retPct == null ? "default" : retPct >= 0 ? "positive" : "danger";
+
+  const workspaceRows = [
+    {
+      href: "/app/research",
+      icon: Search,
+      title: "Research Workspaces",
+      status:
+        recentRuns.length > 0
+          ? `${recentRuns.length} recent research ${recentRuns.length === 1 ? "report" : "reports"}`
+          : "Ready to run",
+      summary:
+        "Evidence-backed equity synthesis with SEC XBRL fundamentals, market data, and claim provenance.",
+    },
+    {
+      href: "/app/portfolio",
+      icon: Briefcase,
+      title: "Portfolio Analysis",
+      status: analytics
+        ? `${analytics.portfolio_name} · ${analytics.holdings_count} holdings`
+        : "Setup portfolio",
+      summary:
+        "Exact Decimal cost basis, realized & unrealized P&L, TWR, XIRR, sector exposure, and profile alignment.",
+    },
+    {
+      href: "/app/watchlists",
+      icon: Eye,
+      title: "Watchlists & Scans",
+      status:
+        unreadAlerts > 0
+          ? `${unreadAlerts} unread alert${unreadAlerts === 1 ? "" : "s"}`
+          : `${watchlistCount} watchlist${watchlistCount === 1 ? "" : "s"}`,
+      summary:
+        "Monitor tracked equities for volatility spikes, drawdown alerts, momentum shifts, and valuation changes.",
+    },
+    {
+      href: "/app/simulation",
+      icon: Sliders,
+      title: "Simulation & Projections",
+      status: profile ? "Seeded from profile" : "Ready",
+      summary:
+        "Deterministic Bear, Base, and Bull growth projections incorporating monthly deposits, fees, and inflation.",
+    },
+    {
+      href: "/app/learning",
+      icon: BookOpen,
+      title: "Interactive Learning & Tutor",
+      status: learning
+        ? `${learning.completed_modules}/${learning.total_modules} completed`
+        : "8 modules",
+      summary:
+        "Master financial ratios, diversification, and valuation alongside interactive calculators and comprehension quizzes.",
+    },
+    {
+      href: "/app/profile",
+      icon: User,
+      title: "Financial Profile & Goals",
+      status: profile
+        ? `${formatLabel(profile.risk_tolerance)} · v${profile.profile_version}`
+        : "Not calibrated",
+      summary:
+        "Separates risk tolerance from real cash-flow risk capacity and tracks household emergency buffers.",
+    },
+  ];
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 selection:bg-blue-600 selection:text-white">
-      {/* Top Navigation */}
-      <header className="border-b border-slate-800/80 bg-[#090d16]/80 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <Link href="/" className="flex items-center space-x-3">
-              <div className="h-9 w-9 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
-                <TrendingUp className="h-5 w-5 text-white" />
+    <AppShell>
+      <div className="space-y-8">
+        <PageHeader
+          title={`Welcome back, ${user.name}`}
+          description="Your unified workspace for portfolio diagnostics, cited equity research, forward projections, and investing clarity."
+          actions={
+            <>
+              <Link
+                href="/app/research"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                <span>New Research Run</span>
+              </Link>
+              <Link
+                href="/app/portfolio"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-hairline bg-surface hover:bg-subtle text-ink-primary text-xs font-semibold transition-colors"
+              >
+                <span>Open Portfolio</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </>
+          }
+        />
+
+        {/* Onboarding Prompt if Profile Missing */}
+        {!loadingOverview && !profile && (
+          <div className="rounded-xl border border-brand/30 bg-brand-tint p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <Compass className="h-5 w-5 text-brand-ink shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-ink-primary">
+                  Complete your 2-minute Financial Profile
+                </h2>
+                <p className="text-xs text-ink-secondary max-w-2xl leading-relaxed">
+                  Tailor portfolio suitability alerts, simulation defaults, and
+                  research explanations to your experience level and timeline.
+                </p>
               </div>
-              <span className="text-xl font-bold tracking-tight text-white">FinSight</span>
-            </Link>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-              Workspace
-            </span>
-          </div>
-
-          <div className="flex items-center space-x-4">
-            <div className="flex items-center space-x-2 text-xs text-slate-400 bg-slate-900/60 border border-slate-800 px-3 py-1.5 rounded-full">
-              <div className="w-2 h-2 rounded-full bg-emerald-400" />
-              <span className="font-medium text-slate-200">{user.name}</span>
-              <span className="text-slate-500">({user.email})</span>
             </div>
-
-            <button
-              onClick={handleLogout}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-800 hover:bg-slate-800/60 text-xs font-medium text-slate-400 hover:text-white transition"
+            <Link
+              href="/app/onboarding"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold shrink-0 transition-colors self-start sm:self-auto"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Log out</span>
-            </button>
+              <span>Start Setup</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
-        </div>
-      </header>
+        )}
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-10">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between pb-8 border-b border-slate-800/80">
-          <div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">
-              Welcome back, {user.name}
-            </h1>
-            <p className="mt-1 text-sm text-slate-400">
-              Authenticated Session &bull; Row-Level Security Protected Tenant Context
-            </p>
+        {/* Executive KPI Strip */}
+        <section aria-label="Account summary metrics">
+          <div className="rounded-xl border border-hairline bg-surface shadow-card overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-hairline">
+            <MetricCell
+              label="Primary Portfolio Valuation"
+              value={loadingOverview ? "Loading..." : totalValue}
+              sublabel={loadingOverview ? undefined : returnSublabel}
+              tone={returnTone}
+            />
+            <MetricCell
+              label="Risk Posture (Tolerance / Capacity)"
+              value={
+                loadingOverview
+                  ? "Loading..."
+                  : profile
+                    ? `${formatLabel(profile.risk_tolerance)} / ${formatLabel(
+                        profile.risk_capacity
+                      )}`
+                    : "Not calibrated"
+              }
+              sublabel={
+                profile
+                  ? `${formatLabel(profile.investment_horizon)} horizon · ${formatLabel(
+                      profile.experience_level
+                    )}`
+                  : "Complete Financial Profile to unlock suitability checks"
+              }
+            />
+            <MetricCell
+              label="Watchlists & Alerts"
+              value={
+                loadingOverview
+                  ? "Loading..."
+                  : `${watchlistCount} Active`
+              }
+              sublabel={
+                unreadAlerts > 0
+                  ? `${unreadAlerts} unread scanner alert${unreadAlerts === 1 ? "" : "s"}`
+                  : "No unread scanner alerts"
+              }
+              tone={unreadAlerts > 0 ? "warning" : "default"}
+            />
+            <MetricCell
+              label="Learning Progress"
+              value={
+                loadingOverview
+                  ? "Loading..."
+                  : learning
+                    ? `${Number(learning.overall_completion_pct).toFixed(0)}%`
+                    : "0%"
+              }
+              sublabel={
+                learning
+                  ? `${learning.completed_modules} of ${learning.total_modules} modules mastered`
+                  : "Explore 8 investing fundamentals modules"
+              }
+              tone="brand"
+            />
           </div>
+        </section>
 
-          <div className="mt-4 md:mt-0 flex items-center space-x-2">
-            <span className="text-xs px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-medium flex items-center space-x-1.5">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>JWT Verified</span>
-            </span>
-            {user.is_admin && (
-              <span className="text-xs px-2.5 py-1 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400 font-medium">
-                Admin
+        {/* Main 2-Column Overview */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Workspaces Directory */}
+          <section
+            aria-labelledby="workspaces-heading"
+            className="lg:col-span-8 rounded-xl border border-hairline bg-surface shadow-card overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-hairline flex items-center justify-between">
+              <h2
+                id="workspaces-heading"
+                className="text-base font-bold text-ink-primary"
+              >
+                Workspaces
+              </h2>
+              <span className="text-xs text-ink-muted">
+                All platform capabilities
               </span>
+            </div>
+
+            <div className="divide-y divide-hairline">
+              {workspaceRows.map((row) => {
+                const Icon = row.icon;
+                return (
+                  <Link
+                    key={row.href}
+                    href={row.href}
+                    className="group px-5 py-4 flex items-center justify-between gap-4 hover:bg-subtle transition-colors"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <Icon className="h-4 w-4 text-brand-ink shrink-0" />
+                        <h3 className="text-sm font-bold text-ink-primary group-hover:text-brand-ink transition-colors">
+                          {row.title}
+                        </h3>
+                        <StatusBadge>{row.status}</StatusBadge>
+                      </div>
+                      <p className="text-xs text-ink-muted leading-relaxed pl-6">
+                        {row.summary}
+                      </p>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-ink-muted group-hover:text-brand-ink group-hover:translate-x-0.5 transition-all shrink-0" />
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Recent Equity Research Runs */}
+          <section
+            aria-labelledby="recent-research-heading"
+            className="lg:col-span-4 rounded-xl border border-hairline bg-surface shadow-card overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-hairline flex items-center justify-between">
+              <h2
+                id="recent-research-heading"
+                className="text-base font-bold text-ink-primary"
+              >
+                Recent Research
+              </h2>
+              <Link
+                href="/app/research"
+                className="text-xs font-semibold text-brand-ink hover:text-brand-ink-hover"
+              >
+                View all
+              </Link>
+            </div>
+
+            {loadingOverview ? (
+              <div className="p-6 text-xs text-ink-muted">
+                Checking recent research runs...
+              </div>
+            ) : recentRuns.length === 0 ? (
+              <div className="p-6 space-y-3">
+                <p className="text-sm text-ink-secondary">
+                  No equity research reports generated yet.
+                </p>
+                <p className="text-xs text-ink-muted leading-relaxed">
+                  Launch a research run to pull SEC XBRL financials, live market
+                  quotes, and source-grounded risk analysis.
+                </p>
+                <Link
+                  href="/app/research"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-ink hover:text-brand-ink-hover"
+                >
+                  <span>Start your first report</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            ) : (
+              <div className="divide-y divide-hairline">
+                {recentRuns.map((run) => {
+                  const tone =
+                    run.status === "completed"
+                      ? "positive"
+                      : run.status === "completed_partial"
+                        ? "warning"
+                        : run.status === "failed"
+                          ? "danger"
+                          : "brand";
+                  return (
+                    <Link
+                      key={run.id}
+                      href="/app/research"
+                      className="block px-5 py-3.5 hover:bg-subtle transition-colors space-y-1.5"
+                    >
+                      <p className="text-xs font-semibold text-ink-primary line-clamp-2">
+                        {run.question}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 text-xs text-ink-muted">
+                        <StatusBadge tone={tone}>
+                          {formatLabel(run.status)}
+                        </StatusBadge>
+                        <span className="font-mono tabular-nums">
+                          {new Date(run.created_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
             )}
-          </div>
+          </section>
         </div>
-
-        {/* Phase Modules Grid */}
-        <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {/* Financial Profile Card */}
-          <Link
-            href="/app/profile"
-            className="p-6 rounded-2xl border border-blue-500/30 bg-slate-900/60 hover:border-blue-500/60 hover:bg-slate-900/90 transition flex flex-col justify-between group shadow-lg shadow-blue-500/5"
-          >
-            <div>
-              <div className="h-10 w-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 mb-4 group-hover:scale-105 transition">
-                <User className="h-5 w-5" />
-              </div>
-              <div className="flex items-center space-x-2">
-                <h3 className="text-lg font-bold text-white group-hover:text-blue-300 transition">Financial Profile</h3>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
-                  Active
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Structured risk questionnaire, Jev calibrated confidence assessment, and financial goals management.
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs font-semibold text-blue-400">
-              <span>View Profile & Goals</span>
-              <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition" />
-            </div>
-          </Link>
-
-          {/* Portfolio Card */}
-          <Link
-            href="/app/portfolio"
-            className="p-6 rounded-2xl border border-emerald-500/30 bg-slate-900/60 hover:border-emerald-500/60 hover:bg-slate-900/90 transition flex flex-col justify-between group shadow-lg shadow-emerald-500/5"
-          >
-            <div>
-              <div className="h-10 w-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-4 group-hover:scale-105 transition">
-                <Briefcase className="h-5 w-5" />
-              </div>
-              <div className="flex items-center space-x-2">
-                <h3 className="text-lg font-bold text-white group-hover:text-emerald-300 transition">Portfolio Analysis</h3>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
-                  Active
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Deterministic Financial Engine with pure-Decimal calculations of valuations, allocations, sector exposures, and XIRR.
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs font-semibold text-emerald-400">
-              <span>View Portfolios &amp; Analytics</span>
-              <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition" />
-            </div>
-          </Link>
-
-          {/* Research Workspace Card */}
-          <Link
-            href="/app/research"
-            className="p-6 rounded-2xl border border-indigo-500/30 bg-slate-900/60 hover:border-indigo-500/60 hover:bg-slate-900/90 transition flex flex-col justify-between group shadow-lg shadow-indigo-500/5"
-          >
-            <div>
-              <div className="h-10 w-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 mb-4 group-hover:scale-105 transition">
-                <Search className="h-5 w-5" />
-              </div>
-              <div className="flex items-center space-x-2">
-                <h3 className="text-lg font-bold text-white group-hover:text-indigo-300 transition">Research Workspace</h3>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
-                  Active
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                LangGraph-orchestrated workflows with Jev System One judgments, Replay-Then-Subscribe SSE streaming, and three-panel provenance workspace.
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs font-semibold text-indigo-400">
-              <span>Launch Research Workspace</span>
-              <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition" />
-            </div>
-          </Link>
-
-          {/* Simulation & Projections Card */}
-          <Link
-            href="/app/simulation"
-            className="p-6 rounded-2xl border border-cyan-500/30 bg-slate-900/60 hover:border-cyan-500/60 hover:bg-slate-900/90 transition flex flex-col justify-between group shadow-lg shadow-cyan-500/5"
-          >
-            <div>
-              <div className="h-10 w-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 mb-4 group-hover:scale-105 transition">
-                <Sliders className="h-5 w-5" />
-              </div>
-              <div className="flex items-center space-x-2">
-                <h3 className="text-lg font-bold text-white group-hover:text-cyan-300 transition">Simulation &amp; Projections</h3>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
-                  Active
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Deterministic forward compound growth engine with Bear/Base/Bull multi-scenarios, fee drag, inflation discounting, and optional portfolio seeding.
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs font-semibold text-cyan-400">
-              <span>Run Financial Simulation</span>
-              <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition" />
-            </div>
-          </Link>
-
-          {/* Learning Card */}
-          <Link
-            href="/app/learning"
-            className="group p-6 rounded-2xl border border-slate-800 bg-slate-900/40 hover:border-amber-500/50 hover:bg-slate-900/70 transition flex flex-col justify-between"
-          >
-            <div>
-              <div className="h-10 w-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-4 group-hover:scale-105 transition">
-                <BookOpen className="h-5 w-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white group-hover:text-amber-300 transition">
-                Interactive Learning &amp; AI Tutor
-              </h3>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                8 curated curriculum modules, interactive sandbox visualizers, comprehension quizzes, and AI tutor guidance.
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs font-semibold text-amber-400">
-              <span>Open Learning Hub</span>
-              <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition" />
-            </div>
-          </Link>
-
-          {/* Watchlists Card */}
-          <Link
-            href="/app/watchlists"
-            className="p-6 rounded-2xl border border-slate-800 bg-slate-900/40 hover:border-purple-500/50 hover:bg-slate-900/80 transition flex flex-col justify-between group cursor-pointer"
-          >
-            <div>
-              <div className="h-10 w-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 mb-4 group-hover:scale-105 transition">
-                <Eye className="h-5 w-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white group-hover:text-purple-300 transition">Watchlists &amp; Scans</h3>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Scheduled Celery beat scans, trigger alerts, and automated market monitoring.
-              </p>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-800/60 flex items-center justify-between">
-              <span className="text-xs text-purple-400 font-medium">Phase 9 Active</span>
-              <span className="text-xs text-indigo-400 flex items-center space-x-1 group-hover:translate-x-1 transition">
-                <span>Open Scanner</span>
-                <span>→</span>
-              </span>
-            </div>
-          </Link>
-
-          {/* User Tenant Info */}
-          <div className="p-6 rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900/80 to-blue-950/20 flex flex-col justify-between">
-            <div>
-              <div className="h-10 w-10 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 mb-4">
-                <ShieldCheck className="h-5 w-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white">Active Tenant Context</h3>
-              <div className="mt-3 space-y-1.5 text-xs text-slate-400">
-                <p><strong className="text-slate-300">User ID:</strong> <span className="font-mono text-[11px] text-blue-300">{user.id}</span></p>
-                <p><strong className="text-slate-300">Auth Provider:</strong> {user.auth_provider}</p>
-                <p><strong className="text-slate-300">Account Status:</strong> Active</p>
-              </div>
-            </div>
-            <div className="mt-6 pt-4 border-t border-slate-800/60">
-              <span className="text-xs text-emerald-400 font-medium">PostgreSQL RLS Active</span>
-            </div>
-          </div>
-        </div>
-      </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }

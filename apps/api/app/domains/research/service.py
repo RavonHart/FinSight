@@ -227,16 +227,38 @@ async def execute_and_persist_research_run(
     deadline_ts = datetime.now(timezone.utc).timestamp() + settings.RUN_TIMEOUT_SECONDS
     deadline_iso = datetime.fromtimestamp(deadline_ts, tz=timezone.utc).isoformat()
 
+    # Load user's FinancialProfile (when available) so Research calibrates explanation depth
+    user_profile_ctx: Dict[str, Any] = {}
+    try:
+        from app.db.models.profiles import FinancialProfile
+
+        prof_res = await db.execute(
+            select(FinancialProfile).where(FinancialProfile.user_id == run.user_id)
+        )
+        prof = prof_res.scalar_one_or_none()
+        if prof:
+            user_profile_ctx = {
+                "experience_level": prof.experience_level,
+                "investment_horizon": prof.investment_horizon,
+                "primary_goal": prof.primary_goal,
+                "risk_tolerance": prof.risk_tolerance,
+                "risk_capacity": prof.risk_capacity,
+            }
+    except Exception:
+        user_profile_ctx = {}
+
     initial_state: ResearchState = {
         "user_id": str(run.user_id),
         "project_id": str(run.project_id),
         "run_id": str(run.id),
         "question": run.question,
+        "user_profile": user_profile_ctx,
         "research_iterations": 0,
         "tool_calls_used": 0,
         "run_deadline_at": deadline_iso,
         "status": "running",
         "errors": [],
+        "data_gaps": [],
         "sources": [],
         "evidence": [],
         "claims": [],
@@ -273,67 +295,101 @@ async def execute_and_persist_research_run(
         src_uuid = uuid.uuid4()
         source_map[src_temp_id] = src_uuid
 
+        pub_at = None
+        if src.get("published_at"):
+            try:
+                pub_at = datetime.fromisoformat(str(src["published_at"]).replace("Z", "+00:00"))
+            except ValueError:
+                pub_at = None
+
         source_obj = Source(
             id=src_uuid,
             source_type=src.get("source_type", "sec_filing"),
             title=src.get("title", "External Source"),
             url=src.get("url"),
             publisher=src.get("publisher"),
+            published_at=pub_at,
+            content_hash=src.get("content_hash"),
             retrieved_at=datetime.now(timezone.utc),
             metadata_json={"run_id": str(run.id), "citation_index": idx},
         )
         db.add(source_obj)
 
-    # Flush so sources have primary keys
     await db.flush()
 
-    # 3. Evidence
+    # 3. Evidence + real batched pgvector embeddings (§10, §40)
+    evidence_rows = final_state.get("evidence", [])
+    ev_texts = [ev.get("evidence_text", "") for ev in evidence_rows]
+    embeddings_batch = None
+    if any(ev_texts):
+        from app.core.embeddings import generate_embeddings_batch
+        embeddings_batch = await generate_embeddings_batch(ev_texts)
+
+    from app.domains.research.vector_service import store_document_chunk
+    from app.db.models.research import ClaimSource
+
     evidence_map: Dict[str, uuid.UUID] = {}
-    for ev in final_state.get("evidence", []):
+    evidence_to_source: Dict[uuid.UUID, uuid.UUID] = {}
+    default_src_uuid = next(iter(source_map.values()), None)
+    fallback_src_uuid: Optional[uuid.UUID] = None
+    embed_idx = 0
+
+    for idx, ev in enumerate(evidence_rows):
         ev_uuid = uuid.uuid4()
-        ev_temp_id = ev.get("id", str(uuid.uuid4()))
+        ev_temp_id = ev.get("id", str(ev_uuid))
         evidence_map[ev_temp_id] = ev_uuid
-        src_uuid = source_map.get(ev.get("source_id"), list(source_map.values())[0] if source_map else uuid.uuid4())
 
-        # If source didn't exist in map, create a fallback
-        if not source_map:
-            fb_src = Source(
-                id=src_uuid,
-                source_type="sec_filing",
-                title="Primary SEC Disclosures",
-                url=None,
-                publisher="SEC EDGAR",
-            )
-            db.add(fb_src)
-            await db.flush()
+        src_uuid = source_map.get(ev.get("source_id")) or default_src_uuid
+        if src_uuid is None:
+            if fallback_src_uuid is None:
+                fallback_src_uuid = uuid.uuid4()
+                db.add(
+                    Source(
+                        id=fallback_src_uuid,
+                        source_type="system_note",
+                        title="Unverified Retrieval Context",
+                        url=None,
+                        publisher="FinSight Research Engine",
+                        metadata_json={"run_id": str(run.id), "citation_index": len(source_map) + 1},
+                    )
+                )
+                await db.flush()
+            src_uuid = fallback_src_uuid
 
+        evidence_to_source[ev_uuid] = src_uuid
         ev_obj = Evidence(
             id=ev_uuid,
             research_run_id=run.id,
             source_id=src_uuid,
             claim=ev.get("claim", ""),
             evidence_text=ev.get("evidence_text", ""),
-            relevance_score=Decimal(str(ev.get("relevance_score", "0.950"))),
+            relevance_score=Decimal(str(ev.get("relevance_score", "0.900"))),
             metadata_json={"extracted_at": datetime.now(timezone.utc).isoformat()},
         )
         db.add(ev_obj)
 
-        # Store pgvector document chunk for evidence semantic search (§10, §40)
-        from app.domains.research.vector_service import store_document_chunk
         ev_text = ev.get("evidence_text", "")
         if ev_text:
-            vec = [0.0] * 1536
-            vec[0] = 0.95
-            vec[1] = 0.05
+            vec = (
+                embeddings_batch[embed_idx]
+                if (embeddings_batch and embed_idx < len(embeddings_batch))
+                else None
+            )
+            embed_idx += 1
             await store_document_chunk(
                 db,
+                source_id=src_uuid,
+                chunk_index=idx,
                 content=ev_text,
                 token_count=len(ev_text.split()),
                 embedding=vec,
                 metadata_json={"research_run_id": str(run.id), "source_id": str(src_uuid)},
+                commit=False,
             )
 
-    # 4. Claims (with dynamic status evaluated by Jev)
+    await db.flush()
+
+    # 4. Claims + ClaimSource provenance join rows (§10, §14)
     for cl in final_state.get("claims", []):
         cl_uuid = uuid.uuid4()
         conf_val = cl.get("confidence")
@@ -343,18 +399,33 @@ async def execute_and_persist_research_run(
             claim_text=cl.get("claim_text", ""),
             claim_type=cl.get("claim_type", "fact"),
             confidence=Decimal(str(round(float(conf_val), 3))) if conf_val is not None else None,
-            status=cl.get("status", "supported"),
+            status=cl.get("status", "unverified"),
         )
         db.add(claim_obj)
+        await db.flush()
+
+        linked_pairs = set()
+        for ev_temp_id in cl.get("evidence_ids", []):
+            ev_uuid = evidence_map.get(ev_temp_id)
+            if ev_uuid and ev_uuid in evidence_to_source:
+                linked_pairs.add((ev_uuid, evidence_to_source[ev_uuid]))
+        for ev_uuid, src_uuid in linked_pairs:
+            db.add(ClaimSource(claim_id=cl_uuid, source_id=src_uuid, evidence_id=ev_uuid))
 
     # 5. Jev System One Evaluations (§10, §13, §14)
+    jev_input_summary = {
+        "ticker": final_state.get("ticker"),
+        "evidence_count": len(evidence_rows),
+        "sources_count": len(final_state.get("sources", [])),
+        "data_gaps": final_state.get("data_gaps", []),
+    }
     for jev_dict in final_state.get("jev_evaluations", []):
         jev_obj = JevEvaluation(
             id=uuid.uuid4(),
             research_run_id=run.id,
             financial_profile_id=None,
             question_id=jev_dict.get("question_id", "unknown"),
-            input_state_json={"ticker": final_state.get("ticker", "NVDA")},
+            input_state_json=jev_input_summary,
             result_type=jev_dict.get("result_type", "choice"),
             choice_value=jev_dict.get("choice_value"),
             score_value=Decimal(str(jev_dict["score_value"])) if jev_dict.get("score_value") is not None else None,
@@ -367,15 +438,21 @@ async def execute_and_persist_research_run(
 
     # 6. Update ResearchRun record
     report_dict = final_state.get("report", {})
+    quality_checks = final_state.get("quality_checks", {})
     run.status = final_state.get("status", "completed")
     run.completed_at = datetime.now(timezone.utc)
     run.research_iterations = final_state.get("research_iterations", 0)
     run.tool_calls_used = final_state.get("tool_calls_used", 0)
     run.model_metadata_json = {
         "report": report_dict,
-        "quality_checks": final_state.get("quality_checks", {}),
-        "ticker": final_state.get("ticker", "NVDA"),
-        "models_used": ["langgraph-researcher-v1", "jev-v1"],
+        "quality_checks": quality_checks,
+        "citation_audit": final_state.get("citation_audit", {}),
+        "data_gaps": final_state.get("data_gaps", []),
+        "is_partial": run.status == "completed_partial",
+        "partial_reason": quality_checks.get("reason") if run.status == "completed_partial" else None,
+        "ticker": final_state.get("ticker"),
+        "company_name": final_state.get("company_name"),
+        "models_used": [report_dict.get("synthesis_engine", "langgraph-researcher"), settings.JEV_MODEL],
         "source_count": len(final_state.get("sources", [])),
         "claims_count": len(final_state.get("claims", [])),
         "jev_evaluations_count": len(final_state.get("jev_evaluations", [])),

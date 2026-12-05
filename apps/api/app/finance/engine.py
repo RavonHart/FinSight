@@ -98,8 +98,8 @@ def calculate_xirr(
     if not (has_positive and has_negative):
         return None
 
-    # Parse and sort cash flows by date
-    parsed_flows: List[Tuple[date, Decimal]] = []
+    # Parse and aggregate same-day cash flows
+    daily_totals: Dict[date, Decimal] = {}
     for d, amt in cash_flows:
         flow_date: date
         if isinstance(d, datetime):
@@ -110,10 +110,25 @@ def calculate_xirr(
             flow_date = datetime.fromisoformat(d.replace("Z", "+00:00")).date()
         else:
             return None
-        parsed_flows.append((flow_date, Decimal(str(amt))))
+        daily_totals[flow_date] = daily_totals.get(flow_date, ZERO) + Decimal(str(amt))
 
-    parsed_flows.sort(key=lambda x: x[0])
+    parsed_flows: List[Tuple[date, Decimal]] = sorted(
+        [(dt, amt) for dt, amt in daily_totals.items() if amt != ZERO],
+        key=lambda x: x[0],
+    )
+    if len(parsed_flows) < 2:
+        return None
+
+    has_positive = any(cf[1] > ZERO for cf in parsed_flows)
+    has_negative = any(cf[1] < ZERO for cf in parsed_flows)
+    if not (has_positive and has_negative):
+        return None
+
     start_date = parsed_flows[0][0]
+    total_days = (parsed_flows[-1][0] - start_date).days
+    # Need at least 1 calendar day of elapsed capital for annualized IRR to be mathematically well-defined
+    if total_days < 1:
+        return None
 
     # Precalculate time intervals in years
     intervals: List[Tuple[float, float]] = []
@@ -138,13 +153,18 @@ def calculate_xirr(
             if t == 0.0:
                 npv += c
             else:
-                discount = one_plus_r ** t
-                if discount == 0.0:
+                try:
+                    discount = one_plus_r ** t
+                except OverflowError:
+                    return None
+                if discount == 0.0 or math.isinf(discount):
                     return None
                 npv += c / discount
                 d_npv -= (t * c) / (discount * one_plus_r)
 
         if abs(npv) < float(tolerance):
+            if abs(rate) > 100.0:
+                return None
             return Decimal(str(round(rate, 8)))
 
         if abs(d_npv) < 1e-12:
@@ -153,11 +173,15 @@ def calculate_xirr(
 
         new_rate = rate - (npv / d_npv)
 
-        # Enforce rate boundary step limit
+        # Enforce rate boundary step limit and guard runaway extrapolation
         if new_rate < -0.99:
             new_rate = -0.99 + abs(rate) * 0.1
+        elif new_rate > 100.0:
+            new_rate = min(new_rate, 100.0)
 
         if abs(new_rate - rate) < float(tolerance):
+            if abs(new_rate) > 100.0:
+                return None
             return Decimal(str(round(new_rate, 8)))
 
         rate = new_rate
@@ -323,6 +347,183 @@ def calculate_drawdown(values: List[Decimal]) -> Dict[str, Any]:
         "peak_value": peak_at_max_dd,
         "trough_value": trough_at_max_dd,
     }
+
+
+def calculate_twr(subperiods: List[Tuple[Decimal, Decimal, Decimal]]) -> Optional[Decimal]:
+    """
+    Calculates true Time-Weighted Return (TWR) across cash-flow-delimited sub-periods (§19).
+    Each subperiod is (start_value, external_net_flow, end_value) where external_net_flow
+    occurs at the start of the sub-period (e.g., buy inflow > 0, sell withdrawal < 0).
+    Returns None if no valid capital base exists.
+    """
+    if not subperiods:
+        return None
+
+    cumulative = ONE
+    valid_periods = 0
+    for start_val, net_flow, end_val in subperiods:
+        base = Decimal(str(start_val)) + Decimal(str(net_flow))
+        end_v = Decimal(str(end_val))
+        if base <= ZERO:
+            continue
+        period_factor = end_v / base
+        if period_factor <= ZERO:
+            cumulative = ZERO
+            valid_periods += 1
+            break
+        cumulative *= period_factor
+        valid_periods += 1
+
+    if valid_periods == 0:
+        return None
+    return (cumulative - ONE).quantize(Decimal("0.00000001"))
+
+
+def calculate_modified_dietz_return(
+    external_flows: List[Tuple[Any, Decimal]],
+    end_value: Decimal,
+    as_of: Optional[datetime] = None,
+) -> Optional[Decimal]:
+    """
+    Computes time-weighted Modified Dietz return over the portfolio's cash-flow horizon (§19).
+    external_flows: list of (date, signed_external_flow) where contributions (buys) > 0
+    and withdrawals (sells/dividends) < 0.
+    Formula: (V_end - NetFlows) / WeightedCapitalBase
+    """
+    if not external_flows:
+        return None
+
+    end_dt = (as_of.date() if isinstance(as_of, datetime) else datetime.now().date())
+    parsed: List[Tuple[date, Decimal]] = []
+    for d, amt in external_flows:
+        if isinstance(d, datetime):
+            dt = d.date()
+        elif isinstance(d, date):
+            dt = d
+        elif isinstance(d, str):
+            dt = datetime.fromisoformat(d.replace("Z", "+00:00")).date()
+        else:
+            return None
+        parsed.append((dt, Decimal(str(amt))))
+
+    parsed.sort(key=lambda x: x[0])
+    start_dt = parsed[0][0]
+    total_days = Decimal(str(max(1, (end_dt - start_dt).days)))
+
+    net_flows = ZERO
+    weighted_flows = ZERO
+    for dt, flow in parsed:
+        net_flows += flow
+        elapsed = Decimal(str(max(0, (dt - start_dt).days)))
+        weight = ONE - (elapsed / total_days) if total_days > ZERO else ONE
+        weighted_flows += flow * weight
+
+    if weighted_flows <= ZERO:
+        return None
+
+    gain = Decimal(str(end_value)) - net_flows
+    return (gain / weighted_flows).quantize(Decimal("0.00000001"))
+
+
+def replay_transaction_ledger(transactions: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Deterministically replays chronological buy/sell/dividend/split/fee_adjustment events
+    using weighted-average cost basis accounting (§19).
+    Returns per-asset positions plus realized P&L, dividends received, and fee adjustments.
+    """
+    ordered = sorted(
+        transactions,
+        key=lambda t: (t.get("transaction_date") or datetime.min, str(t.get("created_at") or "")),
+    )
+
+    positions: Dict[str, Dict[str, Decimal]] = {}
+    realized_pnl_total = ZERO
+    dividends_total = ZERO
+    fees_total = ZERO
+
+    for tx in ordered:
+        sym = str(tx.get("symbol", "")).upper().strip()
+        tx_type = str(tx.get("transaction_type", "")).lower().strip()
+        qty = Decimal(str(tx.get("quantity", 0)))
+        price = Decimal(str(tx.get("price", 0)))
+        fees = Decimal(str(tx.get("fees", 0)))
+
+        pos = positions.setdefault(
+            sym,
+            {
+                "quantity": ZERO,
+                "average_cost": ZERO,
+                "realized_pnl": ZERO,
+                "dividends": ZERO,
+            },
+        )
+        fees_total += fees
+
+        if tx_type == "buy":
+            if qty <= ZERO:
+                continue
+            new_qty = pos["quantity"] + qty
+            total_cost = (pos["quantity"] * pos["average_cost"]) + (qty * price) + fees
+            pos["quantity"] = new_qty
+            pos["average_cost"] = total_cost / new_qty
+        elif tx_type == "sell":
+            if qty <= ZERO or qty > pos["quantity"]:
+                raise ValueError(f"Insufficient quantity of {sym} to sell {qty} (held {pos['quantity']})")
+            cost_of_sold = qty * pos["average_cost"]
+            net_proceeds = (qty * price) - fees
+            gain = net_proceeds - cost_of_sold
+            pos["realized_pnl"] += gain
+            realized_pnl_total += gain
+            pos["quantity"] -= qty
+            if pos["quantity"] == ZERO:
+                pos["average_cost"] = ZERO
+        elif tx_type == "dividend":
+            cash_div = (qty * price) - fees
+            pos["dividends"] += cash_div
+            dividends_total += cash_div
+        elif tx_type == "split":
+            if qty > ZERO and pos["quantity"] > ZERO:
+                pos["quantity"] = pos["quantity"] * qty
+                pos["average_cost"] = pos["average_cost"] / qty
+        elif tx_type == "fee_adjustment":
+            fee_amt = fees if fees > ZERO else (qty * price)
+            pos["realized_pnl"] -= fee_amt
+            realized_pnl_total -= fee_amt
+
+    return {
+        "positions": positions,
+        "realized_pnl": realized_pnl_total,
+        "dividends_received": dividends_total,
+        "total_fees": fees_total,
+    }
+
+
+def calculate_asset_class_breakdown(
+    holdings: List[Dict[str, Any]], total_value: Optional[Decimal] = None
+) -> List[Dict[str, Any]]:
+    """Aggregates portfolio weights across asset classes (stock, etf, bond, etc.)."""
+    if total_value is None:
+        total_value = calculate_portfolio_value(holdings)
+
+    class_totals: Dict[str, Decimal] = {}
+    for h in holdings:
+        qty = Decimal(str(h.get("quantity", 0)))
+        price = Decimal(str(h.get("current_price", 0))) if h.get("current_price") is not None else ZERO
+        val = calculate_holding_value(qty, price)
+        cls = (h.get("asset_type") or "stock").lower()
+        class_totals[cls] = class_totals.get(cls, ZERO) + val
+
+    out = []
+    for cls, val in class_totals.items():
+        w = (val / total_value) if total_value > ZERO else ZERO
+        out.append({
+            "asset_type": cls,
+            "value": val,
+            "weight": w,
+            "weight_pct": w * HUNDRED,
+        })
+    out.sort(key=lambda x: x["value"], reverse=True)
+    return out
 
 
 def calculate_inflation_adjusted_value(

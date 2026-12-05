@@ -3,8 +3,10 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { TrendingUp, Lock, Mail, User, AlertCircle, ArrowRight, Loader2, CheckCircle2 } from "lucide-react";
+import { AlertCircle, ArrowRight, Loader2, Lock, Mail, User } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggleButton } from "@/components/app-shell";
 import { formatErrorDetail } from "@/lib/auth";
 
 export default function SignupPage() {
@@ -23,7 +25,7 @@ export default function SignupPage() {
     setError(null);
 
     if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+      setError("Passwords do not match. Please enter the same password twice.");
       return;
     }
 
@@ -36,143 +38,170 @@ export default function SignupPage() {
 
     try {
       await signup(email, password, name);
-      router.push("/app/dashboard");
-    } catch (err: any) {
-      const msg = err?.message ?? err;
-      setError(typeof msg === "object" ? formatErrorDetail(msg) : String(msg || "Failed to create an account. Please try again."));
+      router.push("/app/onboarding");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : err;
+      setError(
+        typeof msg === "object" && msg !== null
+          ? formatErrorDetail(msg)
+          : String(msg || "Failed to create your account. Please try again.")
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <main className="min-h-screen bg-[#090d16] flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative selection:bg-blue-600 selection:text-white">
-      {/* Background glow */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[300px] bg-blue-600/10 blur-[130px] rounded-full pointer-events-none" />
-
-      <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <Link href="/" className="flex items-center justify-center space-x-3 mb-6">
-          <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <TrendingUp className="h-6 w-6 text-white" />
-          </div>
-          <span className="text-2xl font-bold tracking-tight text-white">FinSight</span>
+    <div className="min-h-screen bg-canvas text-ink-primary flex flex-col">
+      <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+        <Link href="/" className="flex items-center gap-2.5">
+          <BrandMark className="h-7 w-7" />
+          <span className="text-lg font-bold tracking-tight text-ink-primary">
+            FinSight
+          </span>
         </Link>
-        <h2 className="text-center text-2xl font-extrabold tracking-tight text-white">
-          Create your research account
-        </h2>
-        <p className="mt-2 text-center text-sm text-slate-400">
-          Already registered?{" "}
-          <Link href="/login" className="font-medium text-blue-400 hover:text-blue-300 transition">
-            Sign in to your account
-          </Link>
-        </p>
-      </div>
+        <ThemeToggleButton />
+      </header>
 
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
-        <div className="bg-slate-900/70 border border-slate-800/90 py-8 px-6 shadow-2xl backdrop-blur-md rounded-2xl sm:px-10">
-          {error && (
-            <div className="mb-6 p-3 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start space-x-3 text-red-400 text-sm">
-              <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
+      <main className="flex-1 flex flex-col justify-center px-4 py-10 sm:px-6">
+        <div className="mx-auto w-full max-w-md space-y-6">
+          <div className="text-center space-y-1.5">
+            <h1 className="text-2xl font-bold tracking-tight text-ink-primary">
+              Create your account
+            </h1>
+            <p className="text-sm text-ink-muted">
+              Already registered?{" "}
+              <Link
+                href="/login"
+                className="font-semibold text-brand-ink hover:text-brand-ink-hover transition-colors"
+              >
+                Sign in instead
+              </Link>
+            </p>
+          </div>
 
-          <form className="space-y-4" onSubmit={handleSubmit}>
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-                Full Name
-              </label>
-              <div className="relative rounded-lg shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                  <User className="h-4 w-4" />
-                </div>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Alex Morgan"
-                  className="block w-full pl-10 pr-3 py-2.5 bg-slate-950/60 border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition text-sm"
-                />
+          <div className="rounded-xl border border-hairline bg-surface p-6 sm:p-7 shadow-card space-y-5">
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg border border-danger/30 bg-danger-tint flex items-start gap-2.5 text-xs text-danger"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
               </div>
-            </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-                Email address
-              </label>
-              <div className="relative rounded-lg shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                  <Mail className="h-4 w-4" />
+            <form className="space-y-4" onSubmit={handleSubmit}>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-name"
+                  className="block text-xs font-semibold text-ink-secondary"
+                >
+                  Full name
+                </label>
+                <div className="relative">
+                  <User className="h-4 w-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="signup-name"
+                    type="text"
+                    autoComplete="name"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Alex Morgan"
+                    className="block w-full pl-9 pr-3 py-2.5 bg-subtle border border-hairline rounded-lg text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand transition-colors"
+                  />
                 </div>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="investor@example.com"
-                  className="block w-full pl-10 pr-3 py-2.5 bg-slate-950/60 border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition text-sm"
-                />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-                Password (min 8 chars)
-              </label>
-              <div className="relative rounded-lg shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                  <Lock className="h-4 w-4" />
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-email"
+                  className="block text-xs font-semibold text-ink-secondary"
+                >
+                  Email address
+                </label>
+                <div className="relative">
+                  <Mail className="h-4 w-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="signup-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="block w-full pl-9 pr-3 py-2.5 bg-subtle border border-hairline rounded-lg text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand transition-colors"
+                  />
                 </div>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="block w-full pl-10 pr-3 py-2.5 bg-slate-950/60 border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition text-sm"
-                />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-                Confirm Password
-              </label>
-              <div className="relative rounded-lg shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                  <Lock className="h-4 w-4" />
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-password"
+                  className="block text-xs font-semibold text-ink-secondary"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="h-4 w-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="signup-password"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="At least 8 characters"
+                    className="block w-full pl-9 pr-3 py-2.5 bg-subtle border border-hairline rounded-lg text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand transition-colors"
+                  />
                 </div>
-                <input
-                  type="password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="block w-full pl-10 pr-3 py-2.5 bg-slate-950/60 border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition text-sm"
-                />
               </div>
-            </div>
 
-            <div className="pt-2">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-confirm"
+                  className="block text-xs font-semibold text-ink-secondary"
+                >
+                  Confirm password
+                </label>
+                <div className="relative">
+                  <Lock className="h-4 w-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="signup-confirm"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter your password"
+                    className="block w-full pl-9 pr-3 py-2.5 bg-subtle border border-hairline rounded-lg text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand transition-colors"
+                  />
+                </div>
+              </div>
+
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full inline-flex justify-center items-center gap-2 py-2.5 px-4 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-50 text-sm font-semibold text-white transition-colors"
               >
                 {loading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Creating account...</span>
+                  </>
                 ) : (
                   <>
                     <span>Create Account</span>
-                    <ArrowRight className="ml-2 h-4 w-4" />
+                    <ArrowRight className="h-4 w-4" />
                   </>
                 )}
               </button>
-            </div>
-          </form>
+            </form>
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

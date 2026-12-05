@@ -84,6 +84,11 @@ class HoldingResponse(BaseModel):
     current_value: Optional[Decimal] = None
     unrealized_gain_loss: Optional[Decimal] = None
     unrealized_gain_loss_pct: Optional[Decimal] = None
+    price_status: str = "manual"
+    price_age_seconds: Optional[int] = None
+    price_source: Optional[str] = None
+    day_change_pct: Optional[Decimal] = None
+    return_1y_pct: Optional[Decimal] = None
     created_at: datetime
     updated_at: datetime
 
@@ -133,12 +138,65 @@ class SectorExposureItem(BaseModel):
     weight_pct: Decimal
 
 
+class AssetClassExposureItem(BaseModel):
+    asset_type: str
+    value: Decimal
+    weight: Decimal
+    weight_pct: Decimal
+
+
 class ConcentrationMetrics(BaseModel):
     top_1_weight: Decimal
     top_3_weight: Decimal
     top_5_weight: Decimal
     hhi: Decimal
     concentration_level: str
+    effective_n: Optional[Decimal] = None
+
+
+class PriceFreshnessSummary(BaseModel):
+    overall_status: str
+    live_count: int = 0
+    cached_count: int = 0
+    stale_count: int = 0
+    manual_count: int = 0
+    unavailable_count: int = 0
+    last_refreshed_at: Optional[datetime] = None
+
+
+class BenchmarkComparison(BaseModel):
+    benchmark_symbol: str = "SPY"
+    benchmark_name: str = "SPDR S&P 500 ETF Trust"
+    benchmark_return_1y_pct: Optional[Decimal] = None
+    portfolio_proforma_return_1y_pct: Optional[Decimal] = None
+    excess_return_1y_pct: Optional[Decimal] = None
+    benchmark_volatility_pct: Optional[Decimal] = None
+    portfolio_weighted_volatility_pct: Optional[Decimal] = None
+    coverage_weight_pct: Optional[Decimal] = None
+    methodology_note: str
+
+
+class PriceRefreshResponse(BaseModel):
+    portfolio_id: uuid.UUID
+    refreshed_count: int
+    failed_count: int
+    total_holdings: int
+    symbols_ok: List[str] = []
+    symbols_failed: Dict[str, str] = {}
+    as_of: str
+
+
+class ProfileAlignmentSummary(BaseModel):
+    has_profile: bool = False
+    alignment_status: str = "no_profile"  # aligned, review_recommended, mismatch_warning, no_profile
+    risk_tolerance: Optional[str] = None
+    risk_capacity: Optional[str] = None
+    investment_horizon: Optional[str] = None
+    primary_goal: Optional[str] = None
+    liquidity_requirement: Optional[str] = None
+    equity_weight_pct: Decimal = Decimal("0")
+    defensive_weight_pct: Decimal = Decimal("0")
+    insights: List[str] = []
 
 
 class PortfolioAnalyticsResponse(BaseModel):
@@ -150,8 +208,19 @@ class PortfolioAnalyticsResponse(BaseModel):
     total_cost: Decimal
     unrealized_gain_loss: Decimal
     unrealized_gain_loss_pct: Optional[Decimal] = None
+    realized_gain_loss: Decimal = Decimal("0")
+    dividends_received: Decimal = Decimal("0")
+    total_return: Decimal = Decimal("0")
+    total_return_pct: Optional[Decimal] = None
     holdings_count: int
     allocations: List[AllocationItem]
     sector_exposures: List[SectorExposureItem]
+    asset_class_exposures: List[AssetClassExposureItem] = []
     concentration: ConcentrationMetrics
     annualized_return_xirr: Optional[Decimal] = None
+    twr_return: Optional[Decimal] = None
+    weighted_day_change_pct: Optional[Decimal] = None
+    price_freshness: PriceFreshnessSummary
+    benchmark_comparison: Optional[BenchmarkComparison] = None
+    profile_alignment: Optional[ProfileAlignmentSummary] = None
+    data_limitations: List[str] = []

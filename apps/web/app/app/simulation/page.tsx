@@ -1,42 +1,47 @@
 "use client";
 
-import React, { useState, useEffect, useId } from "react";
+import React, { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  TrendingUp,
-  ArrowLeft,
-  Sliders,
-  DollarSign,
-  Calendar,
-  Percent,
   AlertTriangle,
+  Briefcase,
+  Calendar,
+  DollarSign,
+  FileSpreadsheet,
+  History,
+  Info,
+  Percent,
   Play,
   RotateCcw,
-  CheckCircle2,
-  Info,
-  Layers,
-  ShieldCheck,
-  Briefcase,
-  History,
-  FileSpreadsheet,
+  Sliders,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
-import { listPortfolios, getPortfolioAnalytics, Portfolio } from "@/lib/portfolio";
+import { AppShell } from "@/components/app-shell";
 import {
+  ErrorBanner,
+  LoadingState,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui/primitives";
+import {
+  Portfolio,
+  getPortfolioAnalytics,
+  listPortfolios,
+} from "@/lib/portfolio";
+import { getProfile } from "@/lib/profile";
+import {
+  SimulationRequest,
+  SimulationResultJson,
+  SimulationRun,
   createSimulation,
   listSimulations,
-  SimulationRequest,
-  SimulationRun,
-  SimulationResultJson,
-  ScenarioResult,
 } from "@/lib/simulation";
 
 export default function SimulationPage() {
   const router = useRouter();
   const { user, isLoading: authLoading } = useAuth();
 
-  // Inputs
   const [portfolios, setPortfolios] = useState<Portfolio[]>([]);
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string>("");
   const [initialCapital, setInitialCapital] = useState<number>(10000);
@@ -47,43 +52,52 @@ export default function SimulationPage() {
   const [annualFeePct, setAnnualFeePct] = useState<number>(0.25);
   const [annualWithdrawal, setAnnualWithdrawal] = useState<number>(0);
 
-  // States
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [currentRun, setCurrentRun] = useState<SimulationRun | null>(null);
   const [recentRuns, setRecentRuns] = useState<SimulationRun[]>([]);
+  const [profileSeeded, setProfileSeeded] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<"base" | "bear" | "bull">("base");
   const [hoveredYear, setHoveredYear] = useState<number | null>(null);
 
-  // Authentication check
   useEffect(() => {
     if (!authLoading && !user) {
       router.push("/login");
     }
   }, [user, authLoading, router]);
 
-  // Load portfolios and recent simulations
   useEffect(() => {
     if (!user) return;
     async function loadInitialData() {
       try {
-        const [ports, runs] = await Promise.all([
+        const [ports, runs, prof] = await Promise.all([
           listPortfolios().catch(() => []),
           listSimulations().catch(() => []),
+          getProfile().catch(() => null),
         ]);
         setPortfolios(ports);
         setRecentRuns(runs);
         if (runs.length > 0) {
           setCurrentRun(runs[0]);
         }
-      } catch (err: any) {
+        if (prof) {
+          const cap = Number(prof.investable_capital);
+          const contrib = Number(prof.monthly_contribution);
+          if (!Number.isNaN(cap) && cap > 0) setInitialCapital(cap);
+          if (!Number.isNaN(contrib) && contrib >= 0)
+            setMonthlyContribution(contrib);
+          if (prof.investment_horizon === "short") setDurationYears(3);
+          else if (prof.investment_horizon === "medium") setDurationYears(7);
+          else if (prof.investment_horizon === "long") setDurationYears(20);
+          setProfileSeeded(true);
+        }
+      } catch (err) {
         console.error("Failed to load initial simulation data:", err);
       }
     }
     loadInitialData();
   }, [user]);
 
-  // Handle portfolio selection for seeding
   const handlePortfolioSelect = async (portId: string) => {
     setSelectedPortfolioId(portId);
     if (!portId) return;
@@ -99,7 +113,6 @@ export default function SimulationPage() {
     }
   };
 
-  // Run simulation
   const handleRunSimulation = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setIsSimulating(true);
@@ -120,8 +133,10 @@ export default function SimulationPage() {
       const run = await createSimulation(payload);
       setCurrentRun(run);
       setRecentRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to execute simulation.");
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to execute simulation."
+      );
     } finally {
       setIsSimulating(false);
     }
@@ -139,89 +154,68 @@ export default function SimulationPage() {
     setErrorMessage(null);
   };
 
-  // Format currency
-  const formatCurrency = (val: number) => {
-    return new Intl.NumberFormat("en-US", {
+  const formatCurrency = (val: number) =>
+    new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: "USD",
       maximumFractionDigits: 0,
     }).format(val);
-  };
 
-  // Auto-run baseline on first load if no current run exists
   useEffect(() => {
     if (user && !currentRun && !isSimulating && recentRuns.length === 0) {
       handleRunSimulation();
     }
   }, [user, currentRun, recentRuns.length]);
 
+  if (authLoading || !user) {
+    return (
+      <AppShell>
+        <LoadingState message="Loading simulation workspace..." />
+      </AppShell>
+    );
+  }
+
   const scenarios = currentRun?.result_json?.scenarios;
   const activeScenario = scenarios ? scenarios[activeTab] : null;
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 selection:bg-blue-600 selection:text-white">
-      {/* Top Header */}
-      <header className="border-b border-slate-800/80 bg-[#090d16]/80 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-4">
-            <Link
-              href="/app/dashboard"
-              className="inline-flex items-center space-x-1.5 text-xs font-medium text-slate-400 hover:text-white transition"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Dashboard</span>
-            </Link>
-            <span className="text-slate-700">|</span>
-            <div className="flex items-center space-x-2">
-              <div className="h-8 w-8 rounded-lg bg-gradient-to-tr from-cyan-600 to-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-                <Sliders className="h-4 w-4 text-white" />
-              </div>
-              <span className="text-base font-bold text-white tracking-tight">
-                Financial Simulation &amp; Projections
-              </span>
-            </div>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-              Deterministic Engine v1
-            </span>
-          </div>
+    <AppShell>
+      <div className="space-y-6">
+        <PageHeader
+          title="Simulation & Projections"
+          description="Deterministic Bear, Base, and Bull compounding schedules incorporating monthly additions, management fees, withdrawals, and inflation."
+          meta={<StatusBadge tone="brand">financial-engine-v1</StatusBadge>}
+        />
 
-          <div className="flex items-center space-x-3">
-            <span className="text-xs text-slate-400 flex items-center space-x-1.5 bg-slate-900/60 border border-slate-800 px-3 py-1.5 rounded-full">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Reproducible Run Engine</span>
-            </span>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
-        {/* Mandatory Regulatory & Model Disclaimer Banner (§20, §28, §32) */}
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 flex items-start space-x-3.5 shadow-sm">
-          <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
-          <div className="text-xs text-amber-200/90 leading-relaxed space-y-1">
-            <p className="font-semibold text-amber-300">
-              Deterministic Multi-Scenario Model Disclosure (§20, §32)
+        {/* Mandatory Model Disclosure */}
+        <div className="rounded-xl border border-warning/30 bg-warning-tint p-4 flex items-start gap-3 text-xs">
+          <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold text-ink-primary">
+              Mathematical Illustration Disclosure
             </p>
-            <p>
-              These forward projections are mathematical illustrations based on user-supplied assumptions, fixed compound growth, fee drag, and inflation adjustments. <strong>They do not constitute financial advice, predictive guarantees, or statistical probability distributions.</strong> Real market returns fluctuate, involve risk of loss, and vary non-linearly over time.
+            <p className="text-ink-secondary leading-relaxed">
+              Projections illustrate fixed compound trajectories from your chosen
+              rates, fees, and inflation inputs. They are not predictions,
+              financial advice, or probability distributions.
             </p>
           </div>
         </div>
 
-        {/* Layout Grid: Controls on Left, Visualizer & Results on Right */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Controls Card */}
-          <div className="lg:col-span-4 bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-4">
-              <div className="flex items-center space-x-2">
-                <Sliders className="h-4 w-4 text-blue-400" />
-                <h2 className="text-sm font-bold text-white tracking-wide uppercase">Simulation Parameters</h2>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Controls Panel */}
+          <aside className="lg:col-span-4 rounded-xl border border-hairline bg-surface p-5 shadow-card space-y-5">
+            <div className="flex items-center justify-between border-b border-hairline pb-3.5">
+              <div className="flex items-center gap-2">
+                <Sliders className="h-4 w-4 text-brand-ink" />
+                <h2 className="text-sm font-bold text-ink-primary">
+                  Parameters
+                </h2>
               </div>
               <button
+                type="button"
                 onClick={handleResetDefaults}
-                className="text-slate-400 hover:text-white text-xs flex items-center space-x-1 transition"
-                title="Reset to default parameters"
+                className="text-xs font-medium text-ink-muted hover:text-ink-primary inline-flex items-center gap-1 transition-colors"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Reset</span>
@@ -229,260 +223,301 @@ export default function SimulationPage() {
             </div>
 
             <form onSubmit={handleRunSimulation} className="space-y-4">
-              {/* Optional Portfolio Seeding Dropdown */}
+              {profileSeeded && !selectedPortfolioId && (
+                <div className="rounded-lg bg-positive-tint border border-positive/25 px-3 py-2 text-xs text-positive flex items-center justify-between gap-2">
+                  <span>Pre-filled from Financial Profile</span>
+                  <Link
+                    href="/app/profile"
+                    className="font-semibold underline hover:opacity-80 shrink-0"
+                  >
+                    Edit Profile
+                  </Link>
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between">
-                  <span>Seed from Portfolio (Optional)</span>
-                  <Briefcase className="h-3 w-3 text-slate-500" />
+                <label
+                  htmlFor="sim-portfolio"
+                  className="flex items-center justify-between text-xs font-semibold text-ink-secondary mb-1.5"
+                >
+                  <span>Seed from Portfolio</span>
+                  <Briefcase className="h-3.5 w-3.5 text-ink-muted" />
                 </label>
                 <select
+                  id="sim-portfolio"
                   value={selectedPortfolioId}
                   onChange={(e) => handlePortfolioSelect(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-blue-500 transition"
+                  className="w-full bg-subtle border border-hairline rounded-lg px-3 py-2 text-xs text-ink-primary focus:outline-none focus:border-brand"
                 >
-                  <option value="">-- Manual Entry (No Portfolio Seed) --</option>
+                  <option value="">Manual entry</option>
                   {portfolios.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.base_currency})
                     </option>
                   ))}
                 </select>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Selecting a portfolio automatically seeds initial capital from its current market valuation.
-                </p>
               </div>
 
-              {/* Initial Capital */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between">
-                  <span>Initial Capital ($)</span>
-                  <DollarSign className="h-3 w-3 text-slate-500" />
+                <label
+                  htmlFor="sim-capital"
+                  className="flex items-center justify-between text-xs font-semibold text-ink-secondary mb-1.5"
+                >
+                  <span>Starting Capital ($)</span>
+                  <DollarSign className="h-3.5 w-3.5 text-ink-muted" />
                 </label>
                 <input
+                  id="sim-capital"
                   type="number"
                   min="0"
                   step="100"
                   value={initialCapital}
-                  onChange={(e) => setInitialCapital(Math.max(0, Number(e.target.value)))}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-blue-500 transition"
+                  onChange={(e) =>
+                    setInitialCapital(Math.max(0, Number(e.target.value)))
+                  }
+                  className="w-full bg-subtle border border-hairline rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-ink-primary focus:outline-none focus:border-brand"
                   required
                 />
               </div>
 
-              {/* Monthly Contribution */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between">
+                <label
+                  htmlFor="sim-contrib"
+                  className="flex items-center justify-between text-xs font-semibold text-ink-secondary mb-1.5"
+                >
                   <span>Monthly Contribution ($)</span>
-                  <DollarSign className="h-3 w-3 text-slate-500" />
+                  <DollarSign className="h-3.5 w-3.5 text-ink-muted" />
                 </label>
                 <input
+                  id="sim-contrib"
                   type="number"
                   min="0"
                   step="50"
                   value={monthlyContribution}
-                  onChange={(e) => setMonthlyContribution(Math.max(0, Number(e.target.value)))}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-blue-500 transition"
+                  onChange={(e) =>
+                    setMonthlyContribution(Math.max(0, Number(e.target.value)))
+                  }
+                  className="w-full bg-subtle border border-hairline rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-ink-primary focus:outline-none focus:border-brand"
                   required
                 />
               </div>
 
-              {/* Duration in Years */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">
-                    Investment Horizon (Years): <span className="text-blue-400 font-mono font-bold">{durationYears} yrs</span>
+                <div className="flex items-center justify-between mb-1.5 text-xs">
+                  <label
+                    htmlFor="sim-years"
+                    className="font-semibold text-ink-secondary"
+                  >
+                    Horizon (Years)
                   </label>
-                  <Calendar className="h-3 w-3 text-slate-500" />
+                  <span className="font-mono tabular-nums font-bold text-brand-ink">
+                    {durationYears} yrs
+                  </span>
                 </div>
                 <input
+                  id="sim-years"
                   type="range"
                   min="1"
                   max="40"
                   step="1"
                   value={durationYears}
                   onChange={(e) => setDurationYears(Number(e.target.value))}
-                  className="w-full accent-blue-500 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer"
+                  className="w-full accent-brand h-1.5 bg-subtle rounded-lg cursor-pointer"
                 />
               </div>
 
-              {/* Base Expected Annual Return */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">
-                    Base Annual Return (%): <span className="text-emerald-400 font-mono font-bold">{annualReturnPct}%</span>
+                <div className="flex items-center justify-between mb-1.5 text-xs">
+                  <label
+                    htmlFor="sim-return"
+                    className="font-semibold text-ink-secondary"
+                  >
+                    Base Annual Return
                   </label>
-                  <Percent className="h-3 w-3 text-slate-500" />
+                  <span className="font-mono tabular-nums font-bold text-positive">
+                    {annualReturnPct}%
+                  </span>
                 </div>
                 <input
+                  id="sim-return"
                   type="range"
                   min="1"
                   max="20"
                   step="0.25"
                   value={annualReturnPct}
                   onChange={(e) => setAnnualReturnPct(Number(e.target.value))}
-                  className="w-full accent-emerald-500 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer"
+                  className="w-full accent-positive h-1.5 bg-subtle rounded-lg cursor-pointer"
                 />
               </div>
 
-              {/* Annual Inflation */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">
-                    Expected Inflation (%): <span className="text-amber-400 font-mono font-bold">{annualInflationPct}%</span>
+                <div className="flex items-center justify-between mb-1.5 text-xs">
+                  <label
+                    htmlFor="sim-inflation"
+                    className="font-semibold text-ink-secondary"
+                  >
+                    Expected Inflation
                   </label>
-                  <Percent className="h-3 w-3 text-slate-500" />
+                  <span className="font-mono tabular-nums font-bold text-warning">
+                    {annualInflationPct}%
+                  </span>
                 </div>
                 <input
+                  id="sim-inflation"
                   type="range"
                   min="0"
                   max="10"
                   step="0.25"
                   value={annualInflationPct}
-                  onChange={(e) => setAnnualInflationPct(Number(e.target.value))}
-                  className="w-full accent-amber-500 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer"
+                  onChange={(e) =>
+                    setAnnualInflationPct(Number(e.target.value))
+                  }
+                  className="w-full accent-warning h-1.5 bg-subtle rounded-lg cursor-pointer"
                 />
               </div>
 
-              {/* Annual Fee Drag */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">
-                    Expense / Management Fee (%): <span className="text-red-400 font-mono font-bold">{annualFeePct}%</span>
+                <div className="flex items-center justify-between mb-1.5 text-xs">
+                  <label
+                    htmlFor="sim-fee"
+                    className="font-semibold text-ink-secondary"
+                  >
+                    Annual Fee Drag
                   </label>
-                  <Percent className="h-3 w-3 text-slate-500" />
+                  <span className="font-mono tabular-nums font-bold text-danger">
+                    {annualFeePct}%
+                  </span>
                 </div>
                 <input
+                  id="sim-fee"
                   type="range"
                   min="0"
                   max="3"
                   step="0.05"
                   value={annualFeePct}
                   onChange={(e) => setAnnualFeePct(Number(e.target.value))}
-                  className="w-full accent-red-500 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer"
+                  className="w-full accent-danger h-1.5 bg-subtle rounded-lg cursor-pointer"
                 />
               </div>
 
-              {/* Optional Annual Decumulation / Withdrawal */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center justify-between">
-                  <span>Annual Withdrawal / Decumulation ($)</span>
-                  <DollarSign className="h-3 w-3 text-slate-500" />
+                <label
+                  htmlFor="sim-withdrawal"
+                  className="flex items-center justify-between text-xs font-semibold text-ink-secondary mb-1.5"
+                >
+                  <span>Annual Withdrawal ($)</span>
+                  <Calendar className="h-3.5 w-3.5 text-ink-muted" />
                 </label>
                 <input
+                  id="sim-withdrawal"
                   type="number"
                   min="0"
                   step="1000"
                   value={annualWithdrawal}
-                  onChange={(e) => setAnnualWithdrawal(Math.max(0, Number(e.target.value)))}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-blue-500 transition"
+                  onChange={(e) =>
+                    setAnnualWithdrawal(Math.max(0, Number(e.target.value)))
+                  }
+                  className="w-full bg-subtle border border-hairline rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-ink-primary focus:outline-none focus:border-brand"
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Optional yearly withdrawal deducted during the projection horizon.
-                </p>
               </div>
 
-              {errorMessage && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
-                  {errorMessage}
-                </div>
-              )}
+              {errorMessage && <ErrorBanner message={errorMessage} />}
 
               <button
                 type="submit"
                 disabled={isSimulating}
-                className="w-full mt-2 inline-flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs tracking-wide shadow-lg shadow-blue-500/20 disabled:opacity-50 transition"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-50 text-white font-semibold text-xs transition-colors"
               >
-                {isSimulating ? (
-                  <>
-                    <div className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>Computing Trajectories...</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    <span>Run Multi-Scenario Simulation</span>
-                  </>
-                )}
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span>
+                  {isSimulating ? "Computing..." : "Run Multi-Scenario Projection"}
+                </span>
               </button>
             </form>
 
-            {/* Run History Quick Select */}
             {recentRuns.length > 1 && (
-              <div className="pt-4 border-t border-slate-800/80">
-                <div className="flex items-center space-x-1.5 text-xs font-semibold text-slate-400 mb-2">
+              <div className="pt-4 border-t border-hairline space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-secondary">
                   <History className="h-3.5 w-3.5" />
-                  <span>Recent Saved Runs</span>
+                  <span>Recent Runs</span>
                 </div>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
                   {recentRuns.slice(0, 5).map((r) => (
                     <button
                       key={r.id}
+                      type="button"
                       onClick={() => setCurrentRun(r)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] flex items-center justify-between border transition ${
+                      className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between border transition-colors ${
                         currentRun?.id === r.id
-                          ? "bg-blue-600/10 border-blue-500/30 text-blue-300"
-                          : "bg-slate-950/40 border-slate-800/60 text-slate-400 hover:text-slate-200"
+                          ? "bg-brand-tint border-brand/40 text-brand-ink font-semibold"
+                          : "bg-subtle border-hairline text-ink-secondary hover:text-ink-primary"
                       }`}
                     >
-                      <span className="font-mono">
-                        ${r.input_json.initial_capital} &bull; {r.input_json.duration_years}y @ {r.input_json.annual_return_pct}%
+                      <span className="font-mono tabular-nums">
+                        ${r.input_json.initial_capital} &middot;{" "}
+                        {r.input_json.duration_years}y @{" "}
+                        {r.input_json.annual_return_pct}%
                       </span>
-                      <span className="text-[10px] text-slate-500">
-                        {new Date(r.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      <span className="font-mono tabular-nums text-ink-muted">
+                        {new Date(r.created_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
                       </span>
                     </button>
                   ))}
                 </div>
               </div>
             )}
-          </div>
+          </aside>
 
-          {/* Visualization & Milestones */}
+          {/* Chart, Comparison & Yearly Schedule */}
           <div className="lg:col-span-8 space-y-6">
             {scenarios ? (
               <>
-                {/* Visualizer Chart Card */}
-                <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800/80 pb-4">
+                <section className="rounded-xl border border-hairline bg-surface p-5 sm:p-6 shadow-card space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-hairline pb-4">
                     <div>
-                      <h3 className="text-base font-bold text-white tracking-tight flex items-center space-x-2">
-                        <span>Projected Trajectories</span>
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                          Deterministic Multi-Scenario
-                        </span>
-                      </h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Fixed compound interest curves &bull; 3 distinct deterministic trajectories (not a distribution)
+                      <h2 className="text-base font-bold text-ink-primary">
+                        Projected Trajectories
+                      </h2>
+                      <p className="text-xs text-ink-muted mt-0.5">
+                        Three distinct deterministic growth paths net of annual
+                        expenses
                       </p>
                     </div>
 
-                    {/* Chart Legend */}
-                    <div className="flex items-center space-x-4 text-xs">
-                      <div className="flex items-center space-x-1.5">
-                        <div className="w-3 h-1 bg-rose-500 rounded-full" />
-                        <span className="text-slate-300 font-medium">Bear</span>
-                        <span className="text-slate-500 text-[10px]">
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-1 bg-danger rounded-full" />
+                        <span className="font-semibold text-ink-primary">
+                          Bear
+                        </span>
+                        <span className="font-mono tabular-nums text-ink-muted">
                           ({scenarios.bear.assumptions.annual_return_pct}%)
                         </span>
-                      </div>
-                      <div className="flex items-center space-x-1.5">
-                        <div className="w-3 h-1 bg-emerald-400 rounded-full" />
-                        <span className="text-slate-300 font-medium">Base</span>
-                        <span className="text-slate-500 text-[10px]">
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-1 bg-positive rounded-full" />
+                        <span className="font-semibold text-ink-primary">
+                          Base
+                        </span>
+                        <span className="font-mono tabular-nums text-ink-muted">
                           ({scenarios.base.assumptions.annual_return_pct}%)
                         </span>
-                      </div>
-                      <div className="flex items-center space-x-1.5">
-                        <div className="w-3 h-1 bg-indigo-400 rounded-full" />
-                        <span className="text-slate-300 font-medium">Bull</span>
-                        <span className="text-slate-500 text-[10px]">
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-1 bg-brand rounded-full" />
+                        <span className="font-semibold text-ink-primary">
+                          Bull
+                        </span>
+                        <span className="font-mono tabular-nums text-ink-muted">
                           ({scenarios.bull.assumptions.annual_return_pct}%)
                         </span>
-                      </div>
+                      </span>
                     </div>
                   </div>
 
-                  {/* SVG Multi-Scenario Line Chart (Honest: 3 distinct strokes, NO shaded fans) */}
                   <div className="relative w-full h-72 pt-2">
                     <SimulationChart
                       scenarios={scenarios}
@@ -493,237 +528,205 @@ export default function SimulationPage() {
                     />
                   </div>
 
-                  {/* Clarification Callout below chart */}
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/60 pt-3">
-                    <div className="flex items-center space-x-1.5">
-                      <Info className="h-3.5 w-3.5 text-blue-400" />
-                      <span>Solid lines illustrate mathematical compounding of fixed annual returns after fees.</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted border-t border-hairline pt-3">
+                    <div className="flex items-center gap-1.5">
+                      <Info className="h-3.5 w-3.5 text-brand-ink" />
+                      <span>
+                        Hover over chart years to inspect nominal ending
+                        balances across all three curves.
+                      </span>
                     </div>
-                    <span className="font-mono text-[10px] text-slate-500">
-                      Engine: {currentRun.engine_version}
-                    </span>
+                    <span className="font-mono">{currentRun.engine_version}</span>
                   </div>
-                </div>
+                </section>
 
-                {/* Scenario Comparison KPI Cards */}
+                {/* Scenario Selector Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {/* Bear Scenario Card */}
-                  <div
-                    onClick={() => setActiveTab("bear")}
-                    className={`cursor-pointer rounded-xl p-4 border transition ${
-                      activeTab === "bear"
-                        ? "bg-rose-500/10 border-rose-500/40 shadow-lg shadow-rose-500/5 ring-1 ring-rose-500/30"
-                        : "bg-slate-900/40 border-slate-800 hover:border-slate-700"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-rose-400">Bear Scenario</span>
-                      <span className="text-[10px] text-slate-400 font-mono">{scenarios.bear.assumptions.annual_return_pct}% return</span>
-                    </div>
-                    <div className="mt-2">
-                      <div className="text-xl font-extrabold text-white font-mono">
-                        {formatCurrency(scenarios.bear.result.nominal_ending_value)}
-                      </div>
-                      <div className="text-xs text-slate-400 mt-1 flex items-center space-x-1">
-                        <span>Real (Purchasing Power):</span>
-                        <strong className="text-rose-300 font-mono">
-                          {formatCurrency(scenarios.bear.result.real_ending_value)}
-                        </strong>
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>Total Invested</span>
-                      <span className="font-mono font-medium text-slate-300">
-                        {formatCurrency(scenarios.bear.result.total_contributions)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Base Scenario Card */}
-                  <div
-                    onClick={() => setActiveTab("base")}
-                    className={`cursor-pointer rounded-xl p-4 border transition ${
-                      activeTab === "base"
-                        ? "bg-emerald-500/10 border-emerald-500/40 shadow-lg shadow-emerald-500/5 ring-1 ring-emerald-500/30"
-                        : "bg-slate-900/40 border-slate-800 hover:border-slate-700"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">Base Scenario</span>
-                      <span className="text-[10px] text-slate-400 font-mono">{scenarios.base.assumptions.annual_return_pct}% return</span>
-                    </div>
-                    <div className="mt-2">
-                      <div className="text-xl font-extrabold text-white font-mono">
-                        {formatCurrency(scenarios.base.result.nominal_ending_value)}
-                      </div>
-                      <div className="text-xs text-slate-400 mt-1 flex items-center space-x-1">
-                        <span>Real (Purchasing Power):</span>
-                        <strong className="text-emerald-300 font-mono">
-                          {formatCurrency(scenarios.base.result.real_ending_value)}
-                        </strong>
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>Total Invested</span>
-                      <span className="font-mono font-medium text-slate-300">
-                        {formatCurrency(scenarios.base.result.total_contributions)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Bull Scenario Card */}
-                  <div
-                    onClick={() => setActiveTab("bull")}
-                    className={`cursor-pointer rounded-xl p-4 border transition ${
-                      activeTab === "bull"
-                        ? "bg-indigo-500/10 border-indigo-500/40 shadow-lg shadow-indigo-500/5 ring-1 ring-indigo-500/30"
-                        : "bg-slate-900/40 border-slate-800 hover:border-slate-700"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-indigo-400">Bull Scenario</span>
-                      <span className="text-[10px] text-slate-400 font-mono">{scenarios.bull.assumptions.annual_return_pct}% return</span>
-                    </div>
-                    <div className="mt-2">
-                      <div className="text-xl font-extrabold text-white font-mono">
-                        {formatCurrency(scenarios.bull.result.nominal_ending_value)}
-                      </div>
-                      <div className="text-xs text-slate-400 mt-1 flex items-center space-x-1">
-                        <span>Real (Purchasing Power):</span>
-                        <strong className="text-indigo-300 font-mono">
-                          {formatCurrency(scenarios.bull.result.real_ending_value)}
-                        </strong>
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>Total Invested</span>
-                      <span className="font-mono font-medium text-slate-300">
-                        {formatCurrency(scenarios.bull.result.total_contributions)}
-                      </span>
-                    </div>
-                  </div>
+                  {(
+                    [
+                      {
+                        key: "bear",
+                        title: "Bear Scenario",
+                        data: scenarios.bear,
+                        textClass: "text-danger",
+                        ringClass: "border-danger bg-danger-tint",
+                      },
+                      {
+                        key: "base",
+                        title: "Base Scenario",
+                        data: scenarios.base,
+                        textClass: "text-positive",
+                        ringClass: "border-positive bg-positive-tint",
+                      },
+                      {
+                        key: "bull",
+                        title: "Bull Scenario",
+                        data: scenarios.bull,
+                        textClass: "text-brand-ink",
+                        ringClass: "border-brand bg-brand-tint",
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const selected = activeTab === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setActiveTab(item.key)}
+                        className={`text-left rounded-xl p-4 border transition-colors shadow-card space-y-2 ${
+                          selected
+                            ? item.ringClass
+                            : "bg-surface border-hairline hover:border-hairline-strong"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className={`font-bold ${item.textClass}`}>
+                            {item.title}
+                          </span>
+                          <span className="font-mono tabular-nums text-ink-muted">
+                            {item.data.assumptions.annual_return_pct}% return
+                          </span>
+                        </div>
+                        <div className="text-xl font-bold font-mono tabular-nums text-ink-primary">
+                          {formatCurrency(
+                            item.data.result.nominal_ending_value
+                          )}
+                        </div>
+                        <div className="text-xs text-ink-muted">
+                          Real (after inflation):{" "}
+                          <strong
+                            className={`font-mono tabular-nums ${item.textClass}`}
+                          >
+                            {formatCurrency(item.data.result.real_ending_value)}
+                          </strong>
+                        </div>
+                        <div className="pt-2 border-t border-hairline flex items-center justify-between text-xs text-ink-muted">
+                          <span>Invested</span>
+                          <span className="font-mono tabular-nums font-semibold text-ink-secondary">
+                            {formatCurrency(
+                              item.data.result.total_contributions
+                            )}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-
-                {/* Scenario Milestones Table */}
-                {activeScenario && (
-                  <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800/80 pb-3">
-                      <div className="flex items-center space-x-2">
-                        <FileSpreadsheet className="h-4 w-4 text-cyan-400" />
-                        <h4 className="text-sm font-bold text-white">
-                          Yearly Schedule &bull; {activeScenario.label}
-                        </h4>
-                      </div>
-
-                      {/* Tab Switcher */}
-                      <div className="inline-flex rounded-lg bg-slate-950 p-1 border border-slate-800">
-                        <button
-                          onClick={() => setActiveTab("bear")}
-                          className={`px-3 py-1 text-xs font-medium rounded-md transition ${
-                            activeTab === "bear"
-                              ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          Bear
-                        </button>
-                        <button
-                          onClick={() => setActiveTab("base")}
-                          className={`px-3 py-1 text-xs font-medium rounded-md transition ${
-                            activeTab === "base"
-                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          Base
-                        </button>
-                        <button
-                          onClick={() => setActiveTab("bull")}
-                          className={`px-3 py-1 text-xs font-medium rounded-md transition ${
-                            activeTab === "bull"
-                              ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          Bull
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Table */}
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
-                            <th className="py-2.5 px-3">Year</th>
-                            <th className="py-2.5 px-3 text-right">Start Balance</th>
-                            <th className="py-2.5 px-3 text-right">Contributions</th>
-                            <th className="py-2.5 px-3 text-right">Withdrawals</th>
-                            <th className="py-2.5 px-3 text-right">Growth</th>
-                            <th className="py-2.5 px-3 text-right">Fees Drag</th>
-                            <th className="py-2.5 px-3 text-right">Nominal Balance</th>
-                            <th className="py-2.5 px-3 text-right text-cyan-300">Real Balance</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-800/50 font-mono text-[11px]">
-                          {activeScenario.result.yearly_snapshots.map((snap) => (
-                            <tr
-                              key={snap.year}
-                              className={`hover:bg-slate-800/30 transition ${
-                                hoveredYear === snap.year ? "bg-blue-600/10" : ""
-                              }`}
-                            >
-                              <td className="py-2.5 px-3 font-sans font-medium text-slate-300">
-                                Year {snap.year}
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-slate-400">
-                                {formatCurrency(snap.starting_balance)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-emerald-400">
-                                +{formatCurrency(snap.contributions)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-amber-400">
-                                {snap.withdrawals > 0 ? `-${formatCurrency(snap.withdrawals)}` : "$0"}
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-blue-400">
-                                +{formatCurrency(snap.investment_growth)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-rose-400">
-                                -{formatCurrency(snap.fees_paid)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-bold text-white">
-                                {formatCurrency(snap.ending_nominal_value)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-bold text-cyan-300">
-                                {formatCurrency(snap.ending_real_value)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
               </>
             ) : (
-              <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-3">
-                <Sliders className="h-8 w-8 text-slate-600 animate-pulse" />
-                <h4 className="text-base font-semibold text-slate-300">Ready to simulate</h4>
-                <p className="text-xs text-slate-500 max-w-sm">
-                  Adjust parameters on the left and click &ldquo;Run Multi-Scenario Simulation&rdquo; to compute deterministic projections.
+              <div className="rounded-xl border border-hairline bg-surface p-12 text-center space-y-2 shadow-card">
+                <Percent className="h-7 w-7 text-ink-muted mx-auto" />
+                <h2 className="text-base font-bold text-ink-primary">
+                  Ready to compute trajectories
+                </h2>
+                <p className="text-xs text-ink-muted max-w-sm mx-auto">
+                  Adjust inputs on the left and click &ldquo;Run Multi-Scenario
+                  Projection&rdquo;.
                 </p>
               </div>
             )}
           </div>
         </div>
-      </main>
-    </div>
+
+        {/* Full-Width Yearly Schedule Table below the opening 2-column row */}
+        {scenarios && activeScenario && (
+          <section className="rounded-xl border border-hairline bg-surface shadow-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="h-4 w-4 text-brand-ink" />
+                <h3 className="text-sm font-bold text-ink-primary">
+                  Yearly Schedule &middot; {activeScenario.label}
+                </h3>
+              </div>
+
+              <div className="inline-flex rounded-lg bg-subtle p-1 border border-hairline">
+                {(["bear", "base", "bull"] as const).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setActiveTab(key)}
+                    className={`px-3 py-1 text-xs font-semibold rounded-md capitalize transition-colors ${
+                      activeTab === key
+                        ? "bg-surface text-ink-primary shadow-card"
+                        : "text-ink-muted hover:text-ink-primary"
+                    }`}
+                  >
+                    {key}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-subtle text-ink-secondary border-b border-hairline">
+                  <tr>
+                    <th className="py-3 px-4 font-semibold">Year</th>
+                    <th className="py-3 px-4 text-right font-semibold">Start</th>
+                    <th className="py-3 px-4 text-right font-semibold">Added</th>
+                    <th className="py-3 px-4 text-right font-semibold">
+                      Withdrawn
+                    </th>
+                    <th className="py-3 px-4 text-right font-semibold">
+                      Growth
+                    </th>
+                    <th className="py-3 px-4 text-right font-semibold">Fees</th>
+                    <th className="py-3 px-4 text-right font-semibold">
+                      Nominal End
+                    </th>
+                    <th className="py-3 px-4 text-right font-semibold text-brand-ink">
+                      Real End
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline font-mono tabular-nums">
+                  {activeScenario.result.yearly_snapshots.map((snap) => (
+                    <tr
+                      key={snap.year}
+                      className={`transition-colors ${
+                        hoveredYear === snap.year
+                          ? "bg-brand-tint"
+                          : "hover:bg-subtle/60"
+                      }`}
+                    >
+                      <td className="py-2.5 px-4 font-sans font-semibold text-ink-primary">
+                        Year {snap.year}
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-ink-muted">
+                        {formatCurrency(snap.starting_balance)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-positive">
+                        +{formatCurrency(snap.contributions)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-warning">
+                        {snap.withdrawals > 0
+                          ? `-${formatCurrency(snap.withdrawals)}`
+                          : "$0"}
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-brand-ink">
+                        +{formatCurrency(snap.investment_growth)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right text-danger">
+                        -{formatCurrency(snap.fees_paid)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-bold text-ink-primary">
+                        {formatCurrency(snap.ending_nominal_value)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-bold text-brand-ink">
+                        {formatCurrency(snap.ending_real_value)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </div>
+    </AppShell>
   );
 }
 
-// ---------------------------------------------------------------------------
-// SVG Multi-Scenario Line Chart (Strictly honest, 3 trajectories, no shading)
-// ---------------------------------------------------------------------------
 interface SimulationChartProps {
   scenarios: SimulationResultJson["scenarios"];
   durationYears: number;
@@ -746,12 +749,11 @@ function SimulationChart({
 
   const width = 760;
   const height = 260;
-  const padding = { top: 20, right: 30, bottom: 35, left: 75 };
+  const padding = { top: 20, right: 28, bottom: 35, left: 75 };
 
   const innerWidth = width - padding.left - padding.right;
   const innerHeight = height - padding.top - padding.bottom;
 
-  // Max value across all scenarios for scaling
   const maxVal = Math.max(
     ...bullSnaps.map((s) => Number(s.ending_nominal_value) || 0),
     ...baseSnaps.map((s) => Number(s.ending_nominal_value) || 0),
@@ -759,36 +761,30 @@ function SimulationChart({
     1000
   );
 
-  const getX = (year: number) => {
-    return padding.left + ((year - 1) / Math.max(1, durationYears - 1)) * innerWidth;
-  };
+  const getX = (year: number) =>
+    padding.left + ((year - 1) / Math.max(1, durationYears - 1)) * innerWidth;
 
-  const getY = (val: number) => {
-    return padding.top + innerHeight - (val / maxVal) * innerHeight;
-  };
+  const getY = (val: number) =>
+    padding.top + innerHeight - (val / maxVal) * innerHeight;
 
-  // Generate SVG path strings
-  const generatePath = (snaps: typeof baseSnaps) => {
-    return snaps
+  const generatePath = (snaps: typeof baseSnaps) =>
+    snaps
       .map((s, idx) => {
         const x = getX(s.year);
         const y = getY(Number(s.ending_nominal_value) || 0);
         return `${idx === 0 ? "M" : "L"} ${x} ${y}`;
       })
       .join(" ");
-  };
 
   const bearPath = generatePath(bearSnaps);
   const basePath = generatePath(baseSnaps);
   const bullPath = generatePath(bullSnaps);
 
-  // Y-axis ticks
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((pct) => ({
     val: maxVal * pct,
     y: padding.top + innerHeight - pct * innerHeight,
   }));
 
-  // X-axis ticks (e.g. 5 ticks)
   const step = Math.max(1, Math.floor(durationYears / 5));
   const xTicks: number[] = [];
   for (let yr = 1; yr <= durationYears; yr += step) {
@@ -798,26 +794,25 @@ function SimulationChart({
     xTicks.push(durationYears);
   }
 
-  // Active hover data
-  const hoverBear = hoveredYear ? bearSnaps.find((s) => s.year === hoveredYear) : null;
-  const hoverBase = hoveredYear ? baseSnaps.find((s) => s.year === hoveredYear) : null;
-  const hoverBull = hoveredYear ? bullSnaps.find((s) => s.year === hoveredYear) : null;
+  const hoverBear = hoveredYear
+    ? bearSnaps.find((s) => s.year === hoveredYear)
+    : null;
+  const hoverBase = hoveredYear
+    ? baseSnaps.find((s) => s.year === hoveredYear)
+    : null;
+  const hoverBull = hoveredYear
+    ? bullSnaps.find((s) => s.year === hoveredYear)
+    : null;
 
   return (
-    <div className="relative w-full h-full select-none">
+    <div className="relative w-full h-full select-none" id={chartId}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-full overflow-visible"
         onMouseLeave={() => setHoveredYear(null)}
+        role="img"
+        aria-label="Bear, Base, and Bull compound growth projection chart"
       >
-        <defs>
-          <filter id={`glow-${chartId}`} x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="2" result="blur" />
-            <feComposite in="SourceGraphic" in2="blur" operator="over" />
-          </filter>
-        </defs>
-
-        {/* Horizontal grid lines */}
         {yTicks.map((tick, i) => (
           <g key={i}>
             <line
@@ -825,22 +820,23 @@ function SimulationChart({
               y1={tick.y}
               x2={width - padding.right}
               y2={tick.y}
-              stroke="#1e293b"
+              stroke="var(--border-subtle)"
               strokeDasharray="3 3"
               strokeWidth="1"
             />
             <text
               x={padding.left - 8}
-              y={tick.y + 3}
+              y={tick.y + 4}
               textAnchor="end"
-              className="text-[10px] fill-slate-500 font-mono"
+              fill="var(--text-muted)"
+              fontSize="12"
+              className="font-mono"
             >
               {formatCurrency(tick.val)}
             </text>
           </g>
         ))}
 
-        {/* Vertical year ticks */}
         {xTicks.map((yr) => (
           <g key={yr}>
             <line
@@ -848,56 +844,48 @@ function SimulationChart({
               y1={padding.top}
               x2={getX(yr)}
               y2={height - padding.bottom}
-              stroke="#1e293b"
+              stroke="var(--border-subtle)"
               strokeDasharray="2 4"
               strokeWidth="1"
             />
             <text
               x={getX(yr)}
-              y={height - padding.bottom + 16}
+              y={height - padding.bottom + 18}
               textAnchor="middle"
-              className="text-[10px] fill-slate-500 font-mono"
+              fill="var(--text-muted)"
+              fontSize="12"
+              className="font-mono"
             >
               Yr {yr}
             </text>
           </g>
         ))}
 
-        {/* 3 Honest Trajectory Lines (No fill / shading) */}
-        {/* Bear: Rose */}
         <path
           d={bearPath}
           fill="none"
-          stroke="#f43f5e"
+          stroke="var(--danger)"
           strokeWidth="2.5"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="transition-all"
         />
-
-        {/* Base: Emerald */}
         <path
           d={basePath}
           fill="none"
-          stroke="#10b981"
+          stroke="var(--positive)"
           strokeWidth="3"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="transition-all"
         />
-
-        {/* Bull: Indigo */}
         <path
           d={bullPath}
           fill="none"
-          stroke="#818cf8"
+          stroke="var(--accent)"
           strokeWidth="2.5"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="transition-all"
         />
 
-        {/* Interactive hover scrub columns */}
         {baseSnaps.map((s) => {
           const colX = getX(s.year);
           const colW = innerWidth / Math.max(1, durationYears);
@@ -915,7 +903,6 @@ function SimulationChart({
           );
         })}
 
-        {/* Hover vertical line and circles */}
         {hoveredYear && (
           <g>
             <line
@@ -923,7 +910,7 @@ function SimulationChart({
               y1={padding.top}
               x2={getX(hoveredYear)}
               y2={height - padding.bottom}
-              stroke="#38bdf8"
+              stroke="var(--accent)"
               strokeWidth="1.5"
               strokeDasharray="2 2"
             />
@@ -932,8 +919,8 @@ function SimulationChart({
                 cx={getX(hoveredYear)}
                 cy={getY(Number(hoverBear.ending_nominal_value) || 0)}
                 r="4.5"
-                fill="#f43f5e"
-                stroke="#090d16"
+                fill="var(--danger)"
+                stroke="var(--bg-surface)"
                 strokeWidth="2"
               />
             )}
@@ -942,8 +929,8 @@ function SimulationChart({
                 cx={getX(hoveredYear)}
                 cy={getY(Number(hoverBase.ending_nominal_value) || 0)}
                 r="5"
-                fill="#10b981"
-                stroke="#090d16"
+                fill="var(--positive)"
+                stroke="var(--bg-surface)"
                 strokeWidth="2"
               />
             )}
@@ -952,8 +939,8 @@ function SimulationChart({
                 cx={getX(hoveredYear)}
                 cy={getY(Number(hoverBull.ending_nominal_value) || 0)}
                 r="4.5"
-                fill="#818cf8"
-                stroke="#090d16"
+                fill="var(--accent)"
+                stroke="var(--bg-surface)"
                 strokeWidth="2"
               />
             )}
@@ -961,40 +948,35 @@ function SimulationChart({
         )}
       </svg>
 
-      {/* Floating Hover Tooltip */}
       {hoveredYear && hoverBase && hoverBear && hoverBull && (
         <div
-          className="absolute z-20 pointer-events-none bg-slate-950/95 border border-slate-700/80 rounded-xl p-3 shadow-2xl text-xs backdrop-blur-md"
+          className="absolute z-20 pointer-events-none bg-surface border border-hairline rounded-lg p-3 shadow-popover text-xs space-y-1.5"
           style={{
-            left: Math.min(Math.max(getX(hoveredYear) - 70, 10), width - 180),
-            top: 10,
+            left: Math.min(Math.max(getX(hoveredYear) - 70, 10), width - 190),
+            top: 8,
           }}
         >
-          <div className="font-bold text-slate-200 border-b border-slate-800 pb-1.5 mb-1.5 flex items-center justify-between">
-            <span>Year {hoveredYear} Trajectory</span>
-            <span className="text-[10px] text-slate-500 font-normal">Deterministic</span>
+          <div className="font-bold text-ink-primary border-b border-hairline pb-1">
+            Year {hoveredYear}
           </div>
-          <div className="space-y-1 font-mono text-[11px]">
-            <div className="flex items-center justify-between space-x-3 text-indigo-300">
-              <span className="flex items-center space-x-1">
-                <span className="w-2 h-2 rounded-full bg-indigo-400 inline-block" />
-                <span>Bull:</span>
+          <div className="space-y-1 font-mono tabular-nums">
+            <div className="flex items-center justify-between gap-4 text-brand-ink">
+              <span>Bull:</span>
+              <span className="font-bold">
+                {formatCurrency(hoverBull.ending_nominal_value)}
               </span>
-              <span className="font-bold">{formatCurrency(hoverBull.ending_nominal_value)}</span>
             </div>
-            <div className="flex items-center justify-between space-x-3 text-emerald-300">
-              <span className="flex items-center space-x-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
-                <span>Base:</span>
+            <div className="flex items-center justify-between gap-4 text-positive">
+              <span>Base:</span>
+              <span className="font-bold">
+                {formatCurrency(hoverBase.ending_nominal_value)}
               </span>
-              <span className="font-bold">{formatCurrency(hoverBase.ending_nominal_value)}</span>
             </div>
-            <div className="flex items-center justify-between space-x-3 text-rose-300">
-              <span className="flex items-center space-x-1">
-                <span className="w-2 h-2 rounded-full bg-rose-400 inline-block" />
-                <span>Bear:</span>
+            <div className="flex items-center justify-between gap-4 text-danger">
+              <span>Bear:</span>
+              <span className="font-bold">
+                {formatCurrency(hoverBear.ending_nominal_value)}
               </span>
-              <span className="font-bold">{formatCurrency(hoverBear.ending_nominal_value)}</span>
             </div>
           </div>
         </div>

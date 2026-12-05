@@ -10,28 +10,43 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "#090d16",
-        foreground: "#f1f5f9",
-        card: "#0f172a",
-        "card-foreground": "#f8fafc",
-        border: "#1e293b",
-        primary: {
-          DEFAULT: "#3b82f6",
-          foreground: "#ffffff",
-          hover: "#2563eb",
+        canvas: "var(--bg-canvas)",
+        surface: "var(--bg-surface)",
+        subtle: "var(--bg-subtle)",
+        elevated: "var(--bg-elevated)",
+        hairline: "var(--border-subtle)",
+        "hairline-strong": "var(--border-strong)",
+        ink: {
+          primary: "var(--text-primary)",
+          secondary: "var(--text-secondary)",
+          muted: "var(--text-muted)",
         },
-        accent: {
-          DEFAULT: "#10b981",
-          foreground: "#ffffff",
+        brand: {
+          DEFAULT: "var(--accent)",
+          hover: "var(--accent-hover)",
+          ink: "var(--accent-ink)",
+          tint: "var(--accent-tint)",
         },
-        muted: {
-          DEFAULT: "#1e293b",
-          foreground: "#94a3b8",
+        positive: {
+          DEFAULT: "var(--positive)",
+          tint: "var(--positive-tint)",
+        },
+        warning: {
+          DEFAULT: "var(--warning)",
+          tint: "var(--warning-tint)",
+        },
+        danger: {
+          DEFAULT: "var(--danger)",
+          tint: "var(--danger-tint)",
         },
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "monospace"],
+        sans: ["var(--font-sans)", "system-ui", "-apple-system", "sans-serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
+      },
+      boxShadow: {
+        card: "var(--shadow-card)",
+        popover: "var(--shadow-popover)",
       },
     },
   },

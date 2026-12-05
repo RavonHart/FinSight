@@ -17,10 +17,12 @@ async def store_document_chunk(
     embedding_model: str = "text-embedding-3-small",
     embedding_version: int = 1,
     metadata_json: Optional[Dict[str, Any]] = None,
+    commit: bool = True,
 ) -> DocumentChunk:
     """
     Stores an embedded document chunk backed by pgvector (§10, §40).
     Enforces embedding_model and embedding_version tagging for safe similarity search.
+    Allows deferring commit so multi-artifact research persistence remains atomic.
     """
     chunk = DocumentChunk(
         id=uuid.uuid4(),
@@ -35,8 +37,9 @@ async def store_document_chunk(
         metadata_json=metadata_json or {},
     )
     db.add(chunk)
-    await db.commit()
-    await db.refresh(chunk)
+    if commit:
+        await db.commit()
+        await db.refresh(chunk)
     return chunk
 
 

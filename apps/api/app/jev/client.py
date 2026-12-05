@@ -70,9 +70,44 @@ class JevClient:
                             "criteria": q_def.options or ["Level 1", "Level 2", "Level 3"],
                         }
                     else:
-                        # Choice question (default)
+                        # Choice question with descriptive semantic criteria for TypeSafe System One
                         opts = q_def.options if q_def else ["LOW", "MODERATE", "HIGH"]
-                        criteria = {opt: f"Evaluates to {opt}" for opt in opts}
+                        option_criteria_map: Dict[str, Dict[str, str]] = {
+                            "evidence_sufficiency": {
+                                "INSUFFICIENT": "Missing primary audited financials, fewer than 2 evidence items, or test insufficiency flag active",
+                                "SUFFICIENT": "Primary periodic filings or market pricing retrieved with at least 2 verified sources",
+                                "STRONG": "Audited SEC XBRL statements, live market pricing, 8-K/recent filings, and multiple independent news catalysts retrieved with no critical data gaps",
+                            },
+                            "financial_strength": {
+                                "WEAK": "Negative operating/free cash flow, compressed margins (<25%), or elevated leverage",
+                                "MODERATE": "Positive profitability and serviceable leverage with moderate cash buffer",
+                                "STRONG": "High gross/operating margins, strong positive free cash flow, and net cash or low debt-to-equity",
+                            },
+                            "growth_outlook": {
+                                "NEGATIVE": "Contracting revenue YoY or structural demand headwinds",
+                                "STABLE": "Single-digit to mid-teens steady revenue expansion",
+                                "EXPANSIVE": "Strong double-digit (>20%) revenue growth backed by secular demand",
+                            },
+                            "competitive_pressure": {
+                                "LOW": "Protected monopoly or entrenched ecosystem with minimal credible challengers",
+                                "MODERATE": "Durable moat but meaningful peers, hyperscaler substitution, or pricing dynamics",
+                                "INTENSE": "Rapid share contestation, commoditization risk, or aggressive rival hardware/platform launches",
+                            },
+                            "concentration_risk": {
+                                "LOW": "Broadly diversified customer, supplier, and geographic revenue base",
+                                "MODERATE": "Notable exposure to key sectors or geographic trade rules",
+                                "HIGH": "Heavy reliance on concentrated hyperscaler/customer capex, specialized foundry/packaging nodes, or export/regulatory dependencies",
+                            },
+                            "risk_level": {
+                                "LOW": "Low volatility, timely SEC filings, strong net cash, and benign headline risk",
+                                "MODERATE": "Balanced investment profile with standard valuation or sector cyclicality",
+                                "HIGH": "Elevated volatility (>45% ann.) or steep drawdown (>30% below 52W high), SEC filing delays/governance scrutiny, regulatory/antitrust headwinds, or distressed leverage",
+                            },
+                        }
+                        criteria = option_criteria_map.get(
+                            r.question_id,
+                            {opt: f"{instructions} resolves to {opt}" for opt in opts},
+                        )
                         questions_map[r.question_id] = {
                             "type": "choice",
                             "instructions": instructions,
@@ -204,18 +239,22 @@ class JevClient:
                 confidence = 0.81
 
         elif question.id == "risk_capacity":
-            # Evaluates objective capacity to sustain losses based on emergency fund & stability
+            # Evaluates objective capacity to sustain losses based on emergency fund, stability, surplus, & debt
             emergency_fund = state.get("emergency_fund_coverage", "3_to_6_months")
             stability = state.get("income_stability", "moderate")
+            dti = state.get("debt_to_income_pct")
+            surplus = state.get("monthly_surplus")
 
-            if emergency_fund == "more_than_6_months" and stability == "very_stable":
-                probabilities = {"LOW": 0.05, "MEDIUM": 0.15, "HIGH": 0.80}
-                choice_value = "HIGH"
-                confidence = 0.87
-            elif emergency_fund == "less_than_3_months" or stability == "unstable":
+            high_debt_strain = (dti is not None and float(dti) > 0.35) or (surplus is not None and float(surplus) < 0)
+
+            if high_debt_strain or emergency_fund == "less_than_3_months" or stability == "unstable":
                 probabilities = {"LOW": 0.82, "MEDIUM": 0.14, "HIGH": 0.04}
                 choice_value = "LOW"
                 confidence = 0.89
+            elif emergency_fund == "more_than_6_months" and stability == "very_stable":
+                probabilities = {"LOW": 0.05, "MEDIUM": 0.15, "HIGH": 0.80}
+                choice_value = "HIGH"
+                confidence = 0.87
             else:
                 probabilities = {"LOW": 0.15, "MEDIUM": 0.72, "HIGH": 0.13}
                 choice_value = "MEDIUM"
@@ -267,35 +306,42 @@ class JevClient:
                 confidence = 0.80
 
         elif question.id == "evidence_sufficiency":
-            # Evaluates whether sources and evidence are sufficient (§13, §14)
+            # Evaluates whether primary filings, market data, and independent sources are sufficient (§13, §14)
             ev_count = state.get("evidence_count", 0)
             src_count = state.get("sources_count", 0)
+            has_fin = bool(state.get("primary_financials_verified", True))
+            has_mkt = bool(state.get("market_quote_verified", True))
+            missing_pillars = state.get("missing_pillars") or []
             is_insufficient_test = state.get("is_insufficient_test", False)
 
-            if is_insufficient_test or ev_count < 2 or src_count < 1:
-                probabilities = {"INSUFFICIENT": 0.82, "SUFFICIENT": 0.15, "STRONG": 0.03}
+            if is_insufficient_test or ev_count < 2 or src_count < 1 or (not has_fin and not has_mkt):
+                probabilities = {"INSUFFICIENT": 0.84, "SUFFICIENT": 0.13, "STRONG": 0.03}
                 choice_value = "INSUFFICIENT"
-                confidence = 0.45  # Below medium threshold -> triggers gather more evidence / insufficient
-            elif ev_count >= 3 and src_count >= 2:
-                probabilities = {"INSUFFICIENT": 0.03, "SUFFICIENT": 0.17, "STRONG": 0.80}
+                confidence = 0.44
+            elif not has_fin or len(missing_pillars) >= 2:
+                probabilities = {"INSUFFICIENT": 0.45, "SUFFICIENT": 0.45, "STRONG": 0.10}
+                choice_value = "SUFFICIENT"
+                confidence = 0.52
+            elif ev_count >= 4 and src_count >= 3 and has_fin and has_mkt:
+                probabilities = {"INSUFFICIENT": 0.02, "SUFFICIENT": 0.22, "STRONG": 0.76}
                 choice_value = "STRONG"
-                confidence = 0.88
+                confidence = 0.89
             else:
-                probabilities = {"INSUFFICIENT": 0.12, "SUFFICIENT": 0.76, "STRONG": 0.12}
+                probabilities = {"INSUFFICIENT": 0.08, "SUFFICIENT": 0.76, "STRONG": 0.16}
                 choice_value = "SUFFICIENT"
                 confidence = 0.82
 
         elif question.id == "financial_strength":
-            # Solvency and cash flow evaluation
-            gm = float(state.get("gross_margin_pct", 0.50))
-            fcf = float(state.get("free_cash_flow_b", 10.0))
-            debt_eq = float(state.get("debt_to_equity", 0.50))
+            # Solvency and cash flow evaluation (handles missing/negative values safely)
+            gm = float(state.get("gross_margin_pct") if state.get("gross_margin_pct") is not None else 0.40)
+            fcf = float(state.get("free_cash_flow_b") if state.get("free_cash_flow_b") is not None else 0.0)
+            debt_eq = float(state.get("debt_to_equity") if state.get("debt_to_equity") is not None else 0.50)
 
-            if gm >= 0.60 and fcf >= 20.0 and debt_eq <= 0.60:
+            if gm >= 0.55 and fcf >= 10.0 and debt_eq <= 0.80:
                 probabilities = {"WEAK": 0.03, "MODERATE": 0.15, "STRONG": 0.82}
                 choice_value = "STRONG"
                 confidence = 0.88
-            elif gm < 0.30 or fcf < 0.0:
+            elif fcf < 0.0 or debt_eq > 2.5 or gm < 0.20:
                 probabilities = {"WEAK": 0.78, "MODERATE": 0.18, "STRONG": 0.04}
                 choice_value = "WEAK"
                 confidence = 0.86
@@ -305,8 +351,8 @@ class JevClient:
                 confidence = 0.82
 
         elif question.id == "growth_outlook":
-            growth = float(state.get("revenue_growth_yoy", 0.10))
-            if growth >= 0.25:
+            growth = float(state.get("revenue_growth_yoy") if state.get("revenue_growth_yoy") is not None else 0.05)
+            if growth >= 0.20:
                 probabilities = {"NEGATIVE": 0.02, "STABLE": 0.13, "EXPANSIVE": 0.85}
                 choice_value = "EXPANSIVE"
                 confidence = 0.89
@@ -320,31 +366,45 @@ class JevClient:
                 confidence = 0.83
 
         elif question.id == "competitive_pressure":
-            moat = state.get("software_moat", "")
-            if "dominant" in moat.lower() or "cuda" in moat.lower():
-                probabilities = {"LOW": 0.10, "MODERATE": 0.75, "INTENSE": 0.15}
-                choice_value = "MODERATE"
-                confidence = 0.86
+            gm = float(state.get("gross_margin_pct") if state.get("gross_margin_pct") is not None else 0.40)
+            comp_hits = int(state.get("competitive_news_hits", 0))
+            if comp_hits >= 2 or gm < 0.30:
+                probabilities = {"LOW": 0.06, "MODERATE": 0.34, "INTENSE": 0.60}
+                choice_value = "INTENSE"
+                confidence = 0.80
             else:
-                probabilities = {"LOW": 0.15, "MODERATE": 0.45, "INTENSE": 0.40}
+                probabilities = {"LOW": 0.12, "MODERATE": 0.72, "INTENSE": 0.16}
+                choice_value = "MODERATE"
+                confidence = 0.82
+
+        elif question.id == "concentration_risk":
+            reg_hits = int(state.get("regulatory_or_concentration_hits", 0))
+            if reg_hits >= 1:
+                probabilities = {"LOW": 0.08, "MODERATE": 0.32, "HIGH": 0.60}
+                choice_value = "HIGH"
+                confidence = 0.83
+            else:
+                probabilities = {"LOW": 0.20, "MODERATE": 0.65, "HIGH": 0.15}
                 choice_value = "MODERATE"
                 confidence = 0.80
 
-        elif question.id == "concentration_risk":
-            bottlenecks = state.get("supply_chain_bottlenecks", "")
-            if bottlenecks:
-                probabilities = {"LOW": 0.10, "MODERATE": 0.35, "HIGH": 0.55}
+        elif question.id == "risk_level":
+            has_delay = bool(state.get("filing_timeliness_warning"))
+            drawdown = float(state.get("dist_from_52w_high_pct") if state.get("dist_from_52w_high_pct") is not None else 0.0)
+            vol = float(state.get("annualized_volatility_pct") if state.get("annualized_volatility_pct") is not None else 0.25)
+            reg_hits = int(state.get("regulatory_risk_hits", 0))
+            if has_delay or drawdown <= -0.30 or vol >= 0.45 or reg_hits >= 2:
+                probabilities = {"LOW": 0.04, "MODERATE": 0.24, "HIGH": 0.72}
                 choice_value = "HIGH"
-                confidence = 0.84
+                confidence = 0.85
+            elif drawdown <= -0.15 or vol >= 0.30 or reg_hits >= 1:
+                probabilities = {"LOW": 0.12, "MODERATE": 0.70, "HIGH": 0.18}
+                choice_value = "MODERATE"
+                confidence = 0.81
             else:
-                probabilities = {"LOW": 0.65, "MODERATE": 0.25, "HIGH": 0.10}
+                probabilities = {"LOW": 0.70, "MODERATE": 0.24, "HIGH": 0.06}
                 choice_value = "LOW"
                 confidence = 0.82
-
-        elif question.id == "risk_level":
-            probabilities = {"LOW": 0.15, "MODERATE": 0.72, "HIGH": 0.13}
-            choice_value = "MODERATE"
-            confidence = 0.83
 
         elif question.id == "advisory_intent_check":
             text = str(state.get("text", "")).strip().lower()

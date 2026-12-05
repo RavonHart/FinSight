@@ -18,6 +18,7 @@ from app.domains.portfolios.schemas import (
     TransactionCreate,
     TransactionResponse,
     PortfolioAnalyticsResponse,
+    PriceRefreshResponse,
     AssetResponse,
 )
 from app.domains.portfolios.service import (
@@ -33,6 +34,7 @@ from app.domains.portfolios.service import (
     record_transaction,
     list_transactions,
     get_portfolio_analytics,
+    refresh_portfolio_prices,
 )
 
 portfolio_router = APIRouter(prefix="/portfolios", tags=["Portfolios"])
@@ -177,6 +179,17 @@ async def record_transaction_endpoint(
 # ---------------------------------------------------------------------------
 # Analytics Endpoint
 # ---------------------------------------------------------------------------
+
+@portfolio_router.post("/{portfolio_id}/refresh-prices", response_model=PriceRefreshResponse)
+async def refresh_portfolio_prices_endpoint(
+    portfolio_id: uuid.UUID,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Actively fetches live market prices from Yahoo Finance for all holdings in this portfolio."""
+    user_uuid = current_user.id if isinstance(current_user.id, uuid.UUID) else uuid.UUID(str(current_user.id))
+    return await refresh_portfolio_prices(db, user_uuid, portfolio_id)
+
 
 @portfolio_router.get("/{portfolio_id}/analytics", response_model=PortfolioAnalyticsResponse)
 async def get_portfolio_analytics_endpoint(

@@ -19,10 +19,12 @@ export interface ResearchRun {
   research_iterations: number;
   tool_calls_used: number;
   quality_checks_json?: {
-    passed: boolean;
-    evidence_count: number;
-    source_count: number;
-    financial_data_available: boolean;
+    passed?: boolean;
+    status?: string;
+    reason?: string;
+    evidence_count?: number;
+    source_count?: number;
+    financial_data_available?: boolean;
     unverified_claims_count?: number;
     iteration?: number;
     timestamp?: string;
@@ -36,12 +38,20 @@ export interface ResearchRun {
       sources_count?: number;
       evidence_count?: number;
     };
+    quality_checks?: {
+      passed?: boolean;
+      status?: string;
+      reason?: string;
+      evidence_count?: number;
+      jev_confidence?: number;
+      iterations?: number;
+    };
     duration_seconds?: number;
     iteration_count?: number;
     tool_calls_count?: number;
     run_timeout_seconds?: number;
     is_partial?: boolean;
-    partial_reason?: string;
+    partial_reason?: string | null;
     jev_confidence?: number;
   } | null;
   created_at: string;
@@ -63,34 +73,40 @@ export interface ResearchTask {
 
 export interface Source {
   id: string;
-  research_run_id: string;
-  url: string;
+  research_run_id?: string;
+  source_type?: string;
+  url?: string | null;
   title?: string | null;
   publisher?: string | null;
+  published_at?: string | null;
   published_date?: string | null;
   citation_index?: number | null;
   trust_tier: number;
   content_snapshot?: string | null;
-  created_at: string;
+  created_at?: string;
 }
 
 export interface Evidence {
   id: string;
   research_run_id: string;
   source_id?: string | null;
-  content: string;
-  relevance_score?: number | null;
+  claim?: string;
+  evidence_text?: string;
+  content?: string;
+  relevance_score?: number | string | null;
+  source?: Source | null;
   metadata_json?: Record<string, any>;
-  created_at: string;
+  created_at?: string;
 }
 
 export interface Claim {
   id: string;
   research_run_id: string;
-  statement: string;
+  claim_text?: string;
+  statement?: string;
   claim_type: "fact" | "analysis" | "scenario" | "uncertainty";
-  status: "supported" | "unverified" | "disputed";
-  confidence?: number | null;
+  status: "supported" | "unverified" | "contested" | "disputed";
+  confidence?: number | string | null;
   created_at: string;
 }
 

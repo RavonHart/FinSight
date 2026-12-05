@@ -95,12 +95,33 @@ async def delete_project_endpoint(
 # ---------------------------------------------------------------------------
 
 async def _run_in_background(run_id: uuid.UUID):
-    """Background task executor for asynchronous research run."""
+    """Background task executor for asynchronous research run with failure state persistence."""
     try:
         async with async_session_factory() as session:
             await execute_and_persist_research_run(session, run_id)
     except Exception as e:
-        logger.error(f"Background research run execution failed for {run_id}: {e}")
+        logger.error(f"Background research run execution failed for {run_id}: {e}", exc_info=True)
+        try:
+            from datetime import datetime, timezone
+            from sqlalchemy import select
+            from app.db.models.research import ResearchRun
+            from app.agents.events import publish_run_event
+
+            async with async_session_factory() as err_session:
+                res = await err_session.execute(select(ResearchRun).where(ResearchRun.id == run_id))
+                run = res.scalar_one_or_none()
+                if run and run.status in ("queued", "running"):
+                    run.status = "failed"
+                    run.completed_at = datetime.now(timezone.utc)
+                    run.error_message = str(e)[:1000]
+                    await err_session.commit()
+            await publish_run_event(
+                run_id=str(run_id),
+                event_type="run_failed",
+                payload={"run_id": str(run_id), "status": "failed", "error": str(e)[:500]},
+            )
+        except Exception as inner_exc:
+            logger.error(f"Failed recording failure state for run {run_id}: {inner_exc}")
 
 
 @research_router.post("/projects/{project_id}/runs", response_model=ResearchRunResponse, status_code=status.HTTP_201_CREATED)

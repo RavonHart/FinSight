@@ -2,30 +2,54 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { 
-  ShieldCheck, 
-  Activity, 
-  Database, 
-  Server, 
-  Cpu, 
-  Scale, 
-  ExternalLink, 
-  CheckCircle2, 
-  Layers, 
-  BookOpen, 
-  TrendingUp, 
-  RefreshCw,
+import {
   ArrowRight,
-  UserCheck
+  BookOpen,
+  Briefcase,
+  CheckCircle2,
+  Eye,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sliders,
+  UserCheck,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-context";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggleButton } from "@/components/app-shell";
 
 interface HealthData {
   status: string;
   database: string;
   redis: string;
-  version?: string;
 }
+
+const CAPABILITIES = [
+  {
+    icon: Search,
+    title: "Evidence-Backed Equity Research",
+    description:
+      "Analyzes SEC filings, live market quotes, and financial news with claim-level source provenance and honest gap disclosures.",
+  },
+  {
+    icon: Briefcase,
+    title: "Deterministic Portfolio Ledger",
+    description:
+      "Calculates exact Decimal weighted-average cost basis, realized and unrealized P&L, TWR, XIRR, concentration, and live quotes.",
+  },
+  {
+    icon: Sliders,
+    title: "Scenario & Fee Projections",
+    description:
+      "Models Bear, Base, and Bull compound growth paths with management fee drag and inflation discounting.",
+  },
+  {
+    icon: BookOpen,
+    title: "Plain-English Learning & Profile",
+    description:
+      "Separates emotional risk tolerance from cash-flow capacity and teaches investing fundamentals alongside interactive sandboxes.",
+  },
+];
 
 export default function HomePage() {
   const { user } = useAuth();
@@ -36,17 +60,25 @@ export default function HomePage() {
   const checkHealth = async () => {
     setLoading(true);
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const apiUrl =
+        process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
       const res = await fetch(`${apiUrl}/health`);
       if (res.ok) {
         const data = await res.json();
         setHealth(data);
       } else {
-        setHealth({ status: "degraded", database: "unavailable", redis: "unavailable" });
+        setHealth({
+          status: "degraded",
+          database: "unavailable",
+          redis: "unavailable",
+        });
       }
     } catch {
-      // Offline/Local dev fallback preview
-      setHealth({ status: "ok", database: "ok", redis: "ok" });
+      setHealth({
+        status: "unreachable",
+        database: "unknown",
+        redis: "unknown",
+      });
     } finally {
       setLoading(false);
       setLastChecked(new Date().toLocaleTimeString());
@@ -59,191 +91,233 @@ export default function HomePage() {
     return () => clearInterval(interval);
   }, []);
 
-  return (
-    <main className="min-h-screen bg-[#090d16] text-slate-100 selection:bg-blue-600 selection:text-white">
-      {/* Top Navbar */}
-      <header className="border-b border-slate-800/80 bg-[#090d16]/80 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="h-9 w-9 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
-              <TrendingUp className="h-5 w-5 text-white" />
-            </div>
-            <span className="text-xl font-bold tracking-tight text-white">FinSight</span>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-              Phase 1 Auth Ready
-            </span>
-          </div>
+  const isHealthy = health?.status === "ok";
 
-          <div className="flex items-center space-x-4">
-            <div className="flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>System Online</span>
+  return (
+    <div className="min-h-screen bg-canvas text-ink-primary flex flex-col">
+      {/* Top Navbar */}
+      <header className="border-b border-hairline bg-surface/90 backdrop-blur-md sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <Link href="/" className="flex items-center gap-2.5">
+            <BrandMark className="h-7 w-7" />
+            <span className="text-lg font-bold tracking-tight text-ink-primary">
+              FinSight
+            </span>
+          </Link>
+
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div
+              className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-medium ${
+                isHealthy
+                  ? "bg-positive-tint border-positive/25 text-positive"
+                  : "bg-subtle border-hairline text-ink-muted"
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isHealthy ? "bg-positive" : "bg-warning"
+                }`}
+              />
+              <span>
+                {loading
+                  ? "Checking services"
+                  : isHealthy
+                    ? "All services operational"
+                    : "API offline"}
+              </span>
             </div>
+
+            <ThemeToggleButton />
 
             {user ? (
               <Link
                 href="/app/dashboard"
-                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition shadow-md shadow-blue-500/20"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors"
               >
-                <UserCheck className="h-3.5 w-3.5" />
-                <span>Dashboard</span>
+                <UserCheck className="h-4 w-4" />
+                <span>Open Workspace</span>
               </Link>
             ) : (
-              <div className="flex items-center space-x-2">
+              <div className="flex items-center gap-2">
                 <Link
                   href="/login"
-                  className="px-3 py-1.5 rounded-lg border border-slate-800 hover:bg-slate-800/60 text-xs font-medium text-slate-300 hover:text-white transition"
+                  className="px-3.5 py-2 rounded-lg border border-hairline bg-surface hover:bg-subtle text-xs font-semibold text-ink-secondary hover:text-ink-primary transition-colors"
                 >
                   Sign in
                 </Link>
                 <Link
                   href="/signup"
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition shadow-md shadow-blue-500/20"
+                  className="px-3.5 py-2 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold transition-colors"
                 >
                   Get Started
                 </Link>
               </div>
             )}
-
-            <button
-              onClick={checkHealth}
-              disabled={loading}
-              className="p-2 rounded-md border border-slate-800 hover:bg-slate-800/60 transition text-slate-400 hover:text-white"
-              title="Refresh health status"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </button>
           </div>
         </div>
       </header>
 
-      {/* Hero Section */}
-      <section className="relative px-6 pt-16 pb-12 max-w-7xl mx-auto">
-        <div className="absolute inset-0 -z-10 flex items-center justify-center">
-          <div className="h-[350px] w-[600px] bg-blue-500/10 blur-[120px] rounded-full pointer-events-none" />
-        </div>
-
-        <div className="max-w-3xl">
-          <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-slate-800/60 border border-slate-700/60 text-slate-300 text-xs mb-6">
-            <ShieldCheck className="h-3.5 w-3.5 text-blue-400" />
-            <span>Master Engineering Architecture Active</span>
-          </div>
-          <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
-            End-to-End AI Investment Research &amp; Learning Platform
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-16">
+        {/* Hero */}
+        <section className="max-w-3xl space-y-6">
+          <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-ink-primary leading-tight">
+            Clear financial research and portfolio clarity, backed by verifiable
+            numbers.
           </h1>
-          <p className="mt-4 text-base sm:text-lg text-slate-400 leading-relaxed">
-            LLMs reason and explain. Jev makes structured judgments. Deterministic code performs financial calculations. External data sources provide evidence. LangGraph orchestrates the workflow. Humans make the final decisions.
+          <p className="text-base sm:text-lg text-ink-secondary leading-relaxed max-w-[65ch]">
+            FinSight separates deterministic portfolio math from AI reasoning so
+            every valuation, filing citation, risk score, and forward
+            projection stays auditable and easy to understand.
           </p>
 
-          <div className="mt-8 flex items-center space-x-4">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <Link
               href={user ? "/app/dashboard" : "/signup"}
-              className="inline-flex items-center space-x-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition shadow-lg shadow-blue-500/25"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-brand hover:bg-brand-hover text-white text-sm font-semibold transition-colors"
             >
-              <span>{user ? "Open Research Workspace" : "Create Research Account"}</span>
+              <span>
+                {user ? "Go to Workspace" : "Create Free Research Account"}
+              </span>
               <ArrowRight className="h-4 w-4" />
             </Link>
             {!user && (
               <Link
                 href="/login"
-                className="px-5 py-3 rounded-xl border border-slate-800 bg-slate-900/60 hover:bg-slate-800/60 text-slate-300 text-sm font-medium transition"
+                className="px-5 py-3 rounded-lg border border-hairline bg-surface hover:bg-subtle text-ink-primary text-sm font-semibold transition-colors"
               >
                 Sign In
               </Link>
             )}
           </div>
-        </div>
+        </section>
 
-        {/* Milestone Verification Card */}
-        <div className="mt-12 p-6 rounded-xl border border-slate-800 bg-slate-900/60 backdrop-blur-sm">
-          <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
-            <div>
-              <h2 className="text-lg font-semibold text-white">System Verification Status</h2>
-              <p className="text-xs text-slate-400">Verifying core system services and communication contracts</p>
-            </div>
-            {lastChecked && (
-              <span className="text-xs text-slate-500">Checked at {lastChecked}</span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Frontend Card */}
-            <div className="p-4 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-start space-x-3">
-              <CheckCircle2 className="h-5 w-5 text-emerald-400 mt-0.5" />
-              <div>
-                <div className="text-sm font-semibold text-white">Frontend Web &amp; Auth</div>
-                <div className="text-xs text-slate-400 mt-1">Next.js 14 App Router, Auth Context, Protected Routes</div>
-                <div className="mt-2 text-xs font-mono text-emerald-400">Status: Loaded (Port 3000)</div>
-              </div>
-            </div>
-
-            {/* Backend Card */}
-            <div className="p-4 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-start space-x-3">
-              <Activity className="h-5 w-5 text-blue-400 mt-0.5" />
-              <div>
-                <div className="text-sm font-semibold text-white">FastAPI Backend</div>
-                <div className="text-xs text-slate-400 mt-1">REST API, Pydantic v2, JWT &amp; Local JWKS Auth</div>
-                <div className="mt-2 text-xs font-mono text-blue-400">
-                  /health: {health?.status || "checking..."} (Port 8000)
+        {/* Core Capabilities Strip */}
+        <section aria-labelledby="capabilities-heading" className="space-y-4">
+          <h2
+            id="capabilities-heading"
+            className="text-lg font-bold text-ink-primary"
+          >
+            Built for analytical rigor and everyday readability
+          </h2>
+          <div className="rounded-xl border border-hairline bg-surface shadow-card divide-y md:divide-y-0 md:divide-x divide-hairline grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4">
+            {CAPABILITIES.map((cap) => {
+              const Icon = cap.icon;
+              return (
+                <div key={cap.title} className="p-6 space-y-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4 text-brand-ink shrink-0" />
+                    <h3 className="text-sm font-bold text-ink-primary">
+                      {cap.title}
+                    </h3>
+                  </div>
+                  <p className="text-sm text-ink-muted leading-relaxed">
+                    {cap.description}
+                  </p>
                 </div>
-              </div>
-            </div>
+              );
+            })}
+          </div>
+        </section>
 
-            {/* Data Layer Card */}
-            <div className="p-4 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-start space-x-3">
-              <Database className="h-5 w-5 text-purple-400 mt-0.5" />
-              <div>
-                <div className="text-sm font-semibold text-white">PostgreSQL &amp; Redis</div>
-                <div className="text-xs text-slate-400 mt-1">pgvector enabled, Row-Level Security active</div>
-                <div className="mt-2 text-xs font-mono text-purple-400">
-                  DB: {health?.database || "ready"} | Redis: {health?.redis || "ready"}
-                </div>
-              </div>
+        {/* Live Platform Diagnostics Table */}
+        <section aria-labelledby="diagnostics-heading" className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-1">
+              <h2
+                id="diagnostics-heading"
+                className="text-lg font-bold text-ink-primary"
+              >
+                Live Platform Readiness
+              </h2>
+              <p className="text-sm text-ink-muted">
+                Real-time connection checks against backend compute, database,
+                and worker queues.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {lastChecked && (
+                <span className="text-xs font-mono tabular-nums text-ink-muted">
+                  Checked {lastChecked}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={checkHealth}
+                disabled={loading}
+                aria-label="Refresh health status"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-hairline bg-surface hover:bg-subtle text-xs font-semibold text-ink-secondary transition-colors"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                />
+                <span>Refresh</span>
+              </button>
             </div>
           </div>
-        </div>
 
-        {/* Architectural Pillars */}
-        <div className="mt-12">
-          <h2 className="text-xl font-bold text-white mb-6">Core Architectural Pillars</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-5 rounded-xl border border-slate-800/80 bg-slate-900/40 hover:border-blue-500/40 transition">
-              <div className="h-10 w-10 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-400 mb-4">
-                <Cpu className="h-5 w-5" />
+          <div className="rounded-xl border border-hairline bg-surface shadow-card divide-y md:divide-y-0 md:divide-x divide-hairline grid grid-cols-1 md:grid-cols-3">
+            <div className="p-5 space-y-1.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+                <CheckCircle2 className="h-4 w-4 text-positive" />
+                <span>Web Application</span>
               </div>
-              <h3 className="font-semibold text-white text-base">LangGraph Agent Orchestration</h3>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Deterministic cyclic workflow execution with bounded iteration caps, hard tool budgets, and real-time event broadcasting over Redis Pub/Sub.
+              <p className="text-xs text-ink-muted">
+                Next.js App Router, light and dark theme tokens, authenticated
+                routing
+              </p>
+              <p className="text-xs font-mono text-positive pt-1">
+                Active &middot; Port 3000
               </p>
             </div>
 
-            <div className="p-5 rounded-xl border border-slate-800/80 bg-slate-900/40 hover:border-emerald-500/40 transition">
-              <div className="h-10 w-10 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 mb-4">
-                <Scale className="h-5 w-5" />
+            <div className="p-5 space-y-1.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+                <ShieldCheck className="h-4 w-4 text-brand-ink" />
+                <span>FastAPI Compute &amp; Auth</span>
               </div>
-              <h3 className="font-semibold text-white text-base">Jev Structured Judgment</h3>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Calibrated categorical scores, probability distributions, and confidence-routed thresholds instead of unconstrained LLM parsing.
+              <p className="text-xs text-ink-muted">
+                Deterministic Decimal engine, SEC XBRL tools, JWT session
+                validation
+              </p>
+              <p className="text-xs font-mono text-ink-secondary pt-1">
+                Status: {health?.status || "checking"} &middot; Port 8000
               </p>
             </div>
 
-            <div className="p-5 rounded-xl border border-slate-800/80 bg-slate-900/40 hover:border-amber-500/40 transition">
-              <div className="h-10 w-10 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-400 mb-4">
-                <Layers className="h-5 w-5" />
+            <div className="p-5 space-y-1.5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+                <Eye className="h-4 w-4 text-ink-secondary" />
+                <span>PostgreSQL &amp; Redis</span>
               </div>
-              <h3 className="font-semibold text-white text-base">Deterministic Financial Engine</h3>
-              <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                Pure Python calculations executed exclusively with exact <code>Decimal</code> precision. LLMs never compute CAGR, XIRR, or allocations.
+              <p className="text-xs text-ink-muted">
+                Row-level tenant isolation, pgvector evidence indexing, Celery
+                queues
+              </p>
+              <p className="text-xs font-mono text-ink-secondary pt-1">
+                DB: {health?.database || "checking"} &middot; Redis:{" "}
+                {health?.redis || "checking"}
               </p>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </main>
 
-      {/* Footer */}
-      <footer className="mt-20 border-t border-slate-800/80 py-8 px-6 text-center text-xs text-slate-500">
-        <p>FinSight &bull; Modular Monolith Architecture &bull; V1 Research &amp; Learning Platform</p>
+      <footer className="border-t border-hairline bg-surface py-6 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-ink-muted">
+          <span>
+            FinSight &mdash; Educational financial intelligence platform (not
+            investment advice)
+          </span>
+          <div className="flex items-center gap-4">
+            <Link href="/login" className="hover:text-ink-primary transition-colors">
+              Sign in
+            </Link>
+            <Link href="/signup" className="hover:text-ink-primary transition-colors">
+              Create account
+            </Link>
+          </div>
+        </div>
       </footer>
-    </main>
+    </div>
   );
 }

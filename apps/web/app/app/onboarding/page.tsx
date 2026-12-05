@@ -1,583 +1,1057 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  TrendingUp,
-  ArrowRight,
+  AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
-  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  DollarSign,
   HelpCircle,
-  Brain,
+  Info,
+  Loader2,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
-  BarChart3,
-  Loader2,
-  ChevronDown,
-  ChevronUp,
-  Info,
-  Layers,
-  Target,
+  Wallet,
 } from "lucide-react";
-import { useAuth } from "@/components/auth-context";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggleButton } from "@/components/app-shell";
+import { LoadingState, StatusBadge } from "@/components/ui/primitives";
 import {
+  FinancialProfile,
+  JevDimensionBreakdown,
+  ProfileAssessment,
+  ProfileWithAssessment,
+  QuestionnaireItem,
+  getLatestAssessment,
+  getProfile,
   getQuestionnaire,
   submitAssessment,
-  QuestionnaireItem,
-  ProfileWithAssessment,
-  createGoal,
 } from "@/lib/profile";
+
+const STEP_META: Record<
+  number,
+  { title: string; subtitle: string; shortLabel: string }
+> = {
+  1: {
+    title: "Cash Flow & Starting Capital",
+    subtitle:
+      "Share what you have ready to invest today and your monthly budget headroom. Optional fields help catch cash-flow strain.",
+    shortLabel: "Cash Flow",
+  },
+  2: {
+    title: "Goals & Timeframe",
+    subtitle:
+      "When you plan to use most of this money determines how much market volatility your plan can safely absorb.",
+    shortLabel: "Timeframe",
+  },
+  3: {
+    title: "Safety Cushion & Cash Access",
+    subtitle:
+      "Your emergency savings and paycheck stability govern financial risk capacity—separate from emotions.",
+    shortLabel: "Safety Net",
+  },
+  4: {
+    title: "Experience & Market Comfort",
+    subtitle:
+      "Adjusts research explanation depth and helps keep portfolio drawdowns inside your personal comfort zone.",
+    shortLabel: "Comfort",
+  },
+};
+
+const QUICK_PRESETS: Record<string, number[]> = {
+  investable_capital: [0, 5000, 25000, 100000],
+  monthly_contribution: [0, 250, 500, 1500],
+  monthly_income: [3000, 6000, 10000, 15000],
+  monthly_expenses: [2000, 3500, 5500, 8000],
+  total_debt: [0, 5000, 15000, 40000],
+  monthly_debt_payment: [0, 200, 500, 1000],
+};
+
+function formatPreset(val: number): string {
+  if (val === 0) return "$0";
+  if (val >= 1000) return `$${val / 1000}k`;
+  return `$${val}`;
+}
+
+function formatEnumLabel(raw?: string | null): string {
+  if (!raw) return "—";
+  return raw
+    .replace(/_/g, " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const { user, isLoading: isAuthLoading } = useAuth();
-
   const [questions, setQuestions] = useState<QuestionnaireItem[]>([]);
-  const [currentStep, setCurrentStep] = useState<number>(0);
-  const [answers, setAnswers] = useState<Record<string, any>>({
-    investable_capital: 25000,
-    monthly_contribution: 500,
-    investment_horizon: "medium",
-    primary_goal: "wealth_growth",
-    experience_level: "intermediate",
-    liquidity_requirement: "moderate",
-    reaction_to_market_drop: "hold_steady",
-    emergency_fund_coverage: "3_to_6_months",
-    income_stability: "moderate",
-  });
-
-  const [isLoadingQuestions, setIsLoadingQuestions] = useState<boolean>(true);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [answers, setAnswers] = useState<Record<string, string | number>>({});
+  const [existingProfile, setExistingProfile] =
+    useState<FinancialProfile | null>(null);
+  const [currentStep, setCurrentStep] = useState<number>(1);
+  const [expandedWhy, setExpandedWhy] = useState<Record<string, boolean>>({});
+  const [loading, setLoading] = useState<boolean>(true);
+  const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ProfileWithAssessment | null>(null);
-  const [showExplanation, setShowExplanation] = useState<boolean>(true);
-  const [showHowDetermined, setShowHowDetermined] = useState<boolean>(false);
-
-  // Quick goal form
-  const [goalName, setGoalName] = useState<string>("Wealth Accumulation");
-  const [goalAmount, setGoalAmount] = useState<string>("100000");
-  const [goalDate, setGoalDate] = useState<string>("2030-12-31");
-  const [goalSaved, setGoalSaved] = useState<boolean>(false);
-  const [isSavingGoal, setIsSavingGoal] = useState<boolean>(false);
+  const [showReasoning, setShowReasoning] = useState<boolean>(false);
+  const [clarificationText, setClarificationText] = useState<string>("");
 
   useEffect(() => {
-    if (!isAuthLoading && !user) {
-      router.push("/login");
-      return;
-    }
-
-    async function loadData() {
+    let active = true;
+    async function load() {
       try {
-        const qList = await getQuestionnaire();
-        setQuestions(qList);
-        setAnswers((prev) => {
-          const updated = { ...prev };
-          qList.forEach((q) => {
-            const hasOptions = q.options && q.options.length > 0;
-            if (hasOptions) {
-              const validValues = q.options!.map((o) => o.value);
-              if (!updated[q.id] || typeof updated[q.id] !== "string" || !validValues.includes(updated[q.id])) {
-                updated[q.id] = q.default_value && validValues.includes(q.default_value)
-                  ? q.default_value
-                  : q.options![0].value;
-              }
-            } else {
-              if (updated[q.id] === undefined || typeof updated[q.id] !== "number") {
-                updated[q.id] = typeof q.default_value === "number" ? q.default_value : (prev[q.id] ?? 0);
-              }
+        const [qs, prof, assess] = await Promise.all([
+          getQuestionnaire(),
+          getProfile().catch(() => null),
+          getLatestAssessment().catch(() => null),
+        ]);
+        if (!active) return;
+
+        setQuestions(qs);
+        setExistingProfile(prof);
+
+        const initial: Record<string, string | number> = {};
+        for (const q of qs) {
+          if (q.default_value !== undefined && q.default_value !== null) {
+            initial[q.id] = q.default_value;
+          }
+        }
+
+        const priorSummary = (assess as ProfileAssessment | null)
+          ?.answers_summary as Record<string, unknown> | undefined;
+        if (priorSummary) {
+          for (const q of qs) {
+            const val = priorSummary[q.id];
+            if (val !== undefined && val !== null && val !== "") {
+              initial[q.id] =
+                q.question_type === "numeric" ? Number(val) : String(val);
             }
-          });
-          return updated;
-        });
-      } catch (err: any) {
-        setError(err.message || "Failed to load questionnaire");
+          }
+        }
+
+        if (prof) {
+          if (prof.investable_capital != null)
+            initial.investable_capital = Number(prof.investable_capital);
+          if (prof.monthly_contribution != null)
+            initial.monthly_contribution = Number(prof.monthly_contribution);
+          if (prof.investment_horizon)
+            initial.investment_horizon = prof.investment_horizon;
+          if (prof.primary_goal) initial.primary_goal = prof.primary_goal;
+          if (prof.experience_level)
+            initial.experience_level = prof.experience_level;
+          if (prof.liquidity_requirement)
+            initial.liquidity_requirement = prof.liquidity_requirement;
+          const fh = prof.financial_health;
+          if (fh?.monthly_income != null)
+            initial.monthly_income = Number(fh.monthly_income);
+          if (fh?.monthly_expenses != null)
+            initial.monthly_expenses = Number(fh.monthly_expenses);
+          if (fh?.total_debt != null)
+            initial.total_debt = Number(fh.total_debt);
+          if (fh?.monthly_debt_payment != null)
+            initial.monthly_debt_payment = Number(fh.monthly_debt_payment);
+        }
+
+        setAnswers(initial);
+      } catch (err: unknown) {
+        if (!active) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load onboarding questionnaire."
+        );
       } finally {
-        setIsLoadingQuestions(false);
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const stepNumbers = useMemo(() => {
+    const groups = Array.from(
+      new Set(questions.map((q) => q.step_group || 1))
+    ).sort((a, b) => a - b);
+    return groups.length > 0 ? groups : [1, 2, 3, 4];
+  }, [questions]);
+
+  const currentQuestions = useMemo(
+    () => questions.filter((q) => (q.step_group || 1) === currentStep),
+    [questions, currentStep]
+  );
+
+  const cashFlowPreview = useMemo(() => {
+    const num = (k: string): number | null => {
+      const v = answers[k];
+      if (v === undefined || v === "") return null;
+      const parsed = Number(v);
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+    const income = num("monthly_income");
+    const expenses = num("monthly_expenses");
+    const debtPay = num("monthly_debt_payment") ?? 0;
+    const contrib = num("monthly_contribution") ?? 0;
+
+    const surplus =
+      income !== null && expenses !== null
+        ? income - expenses - debtPay
+        : null;
+    const savingsRate =
+      income !== null && income > 0 && surplus !== null
+        ? (Math.max(0, surplus) / income) * 100
+        : null;
+    const emergencyTarget = expenses !== null ? expenses * 6 : null;
+    const exceedsSurplus = surplus !== null && contrib > Math.max(0, surplus);
+
+    return {
+      contrib,
+      surplus,
+      savingsRate,
+      emergencyTarget,
+      exceedsSurplus,
+    };
+  }, [answers]);
+
+  const validateStep = (step: number): boolean => {
+    const stepQs = questions.filter((q) => (q.step_group || 1) === step);
+    const errs: Record<string, string> = {};
+
+    for (const q of stepQs) {
+      const val = answers[q.id];
+      const isRequired = q.required !== false;
+
+      if (q.question_type === "numeric") {
+        if (val === undefined || val === "") {
+          if (isRequired) {
+            errs[q.id] = "Please enter an amount (enter 0 if none).";
+          }
+          continue;
+        }
+        const n = Number(val);
+        if (!Number.isFinite(n)) {
+          errs[q.id] = "Please enter a valid number.";
+          continue;
+        }
+        if (q.min_value !== undefined && n < q.min_value) {
+          errs[q.id] = `Minimum value is $${q.min_value.toLocaleString()}.`;
+        } else if (q.max_value !== undefined && n > q.max_value) {
+          errs[q.id] = `Maximum value is $${q.max_value.toLocaleString()}.`;
+        }
+      } else if (isRequired && (val === undefined || val === "")) {
+        errs[q.id] = "Please choose an option.";
       }
     }
 
-    if (user) {
-      loadData();
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setError("Please review the highlighted fields before continuing.");
+      return false;
     }
-  }, [user, isAuthLoading, router]);
-
-  if (isAuthLoading || isLoadingQuestions) {
-    return (
-      <div className="min-h-screen bg-[#090d16] flex flex-col items-center justify-center space-y-4">
-        <Loader2 className="h-10 w-10 text-blue-500 animate-spin" />
-        <p className="text-sm text-slate-400">Loading structured judgment questions...</p>
-      </div>
-    );
-  }
-
-  const currentQ = questions[currentStep];
-  const progressPercent = questions.length > 0 ? Math.round(((currentStep + 1) / questions.length) * 100) : 0;
-
-  const handleSelectOption = (questionId: string, value: string) => {
-    setAnswers((prev) => ({ ...prev, [questionId]: String(value) }));
+    setError(null);
+    return true;
   };
 
-  const handleNumberChange = (questionId: string, value: string) => {
-    const num = parseFloat(value);
-    setAnswers((prev) => ({ ...prev, [questionId]: isNaN(num) ? 0 : num }));
+  const handleNumericChange = (q: QuestionnaireItem, raw: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[q.id]) return prev;
+      const next = { ...prev };
+      delete next[q.id];
+      return next;
+    });
+    setError(null);
+
+    if (raw === "") {
+      setAnswers((prev) => {
+        const next = { ...prev };
+        delete next[q.id];
+        return next;
+      });
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isNaN(parsed)) {
+      setAnswers((prev) => ({ ...prev, [q.id]: parsed }));
+    }
+  };
+
+  const handleSelectOption = (questionId: string, value: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[questionId]) return prev;
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
+    setError(null);
+    setAnswers((prev) => ({ ...prev, [questionId]: value }));
   };
 
   const handleNext = () => {
-    if (currentStep < questions.length - 1) {
-      setCurrentStep((prev) => prev + 1);
+    if (!validateStep(currentStep)) return;
+    const idx = stepNumbers.indexOf(currentStep);
+    if (idx < stepNumbers.length - 1) {
+      setCurrentStep(stepNumbers[idx + 1]);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
   const handlePrev = () => {
-    if (currentStep > 0) {
-      setCurrentStep((prev) => prev - 1);
+    setError(null);
+    setFieldErrors({});
+    const idx = stepNumbers.indexOf(currentStep);
+    if (idx > 0) {
+      setCurrentStep(stepNumbers[idx - 1]);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
-  const handleSubmit = async () => {
-    setIsSubmitting(true);
+  const handleSubmit = async (clarification?: string) => {
+    if (!clarification && !validateStep(currentStep)) return;
+    setSubmitting(true);
     setError(null);
     try {
-      const sanitizedAnswers: Record<string, any> = { ...answers };
-      questions.forEach((q) => {
-        const hasOptions = q.options && q.options.length > 0;
-        if (hasOptions && sanitizedAnswers[q.id] !== undefined) {
-          sanitizedAnswers[q.id] = String(sanitizedAnswers[q.id]);
-        }
-      });
-      const res = await submitAssessment(sanitizedAnswers);
+      const payload: Record<string, string | number> = { ...answers };
+      if (clarification) {
+        payload.clarification_response = clarification;
+      }
+      const res = await submitAssessment(payload);
       setResult(res);
-    } catch (err: any) {
-      setError(err.message || "Assessment evaluation failed. Please verify your inputs.");
+      setClarificationText("");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not evaluate your financial profile. Please review your entries."
+      );
     } finally {
-      setIsSubmitting(false);
+      setSubmitting(false);
     }
   };
 
-  const handleAddGoal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSavingGoal(true);
-    try {
-      await createGoal({
-        name: goalName,
-        type: "general",
-        target_amount: goalAmount,
-        target_date: goalDate,
-        priority: 1,
-      });
-      setGoalSaved(true);
-    } catch (err: any) {
-      setError(err.message || "Failed to save initial goal");
-    } finally {
-      setIsSavingGoal(false);
-    }
-  };
+  const toggleWhy = (id: string) =>
+    setExpandedWhy((prev) => ({ ...prev, [id]: !prev[id] }));
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col">
-      {/* Top Bar */}
-      <header className="border-b border-slate-800/80 bg-[#090d16]/80 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
-          <Link href="/app/dashboard" className="flex items-center space-x-3">
-            <div className="h-9 w-9 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
-              <TrendingUp className="h-5 w-5 text-white" />
-            </div>
-            <span className="text-xl font-bold tracking-tight text-white">FinSight</span>
+    <div className="min-h-screen bg-canvas text-ink-primary flex flex-col">
+      {/* Focused Onboarding Header */}
+      <header className="sticky top-0 z-30 h-14 border-b border-hairline bg-surface/90 backdrop-blur-md">
+        <div className="max-w-3xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+          <Link href="/app/dashboard" className="flex items-center gap-2.5">
+            <BrandMark className="h-7 w-7" />
+            <span className="text-base font-bold tracking-tight text-ink-primary">
+              FinSight
+            </span>
           </Link>
-          <div className="flex items-center space-x-2 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">
-            <Brain className="h-3.5 w-3.5" />
-            <span>Jev Structured Judgment Layer</span>
+
+          <div className="flex items-center gap-2">
+            <ThemeToggleButton />
+            <Link
+              href={existingProfile ? "/app/profile" : "/app/dashboard"}
+              className="px-3 py-1.5 rounded-lg border border-hairline bg-surface hover:bg-subtle text-xs font-semibold text-ink-secondary transition-colors"
+            >
+              {existingProfile ? "Back to Profile" : "Exit Setup"}
+            </Link>
           </div>
         </div>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-10">
-        {/* If result is ready, show Result and "How was this determined" */}
-        {result ? (
-          <div className="space-y-8 animate-in fade-in-50 duration-500">
-            {/* Header Banner */}
-            <div className="p-8 rounded-3xl border border-blue-500/20 bg-gradient-to-b from-blue-950/20 via-slate-900/60 to-slate-950/80 shadow-2xl relative overflow-hidden">
-              <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none">
-                <Brain className="h-48 w-48 text-blue-400" />
-              </div>
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-8">
+        {loading ? (
+          <LoadingState message="Preparing your Financial Profile assessment..." />
+        ) : result ? (
+          /* ==================== RESULTS VIEW ==================== */
+          (() => {
+            const { profile, assessment } = result;
+            const warnings =
+              profile.consistency_warnings ||
+              assessment.consistency_warnings ||
+              [];
+            const fh = profile.financial_health;
+            const isNeedsClarification =
+              assessment.routing_action === "CLARIFY" ||
+              assessment.routing_action === "ASK_CLARIFICATION";
 
-              <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold mb-4">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Profile Version {result.profile.profile_version} Established</span>
-              </div>
-
-              <h1 className="text-3xl font-extrabold text-white tracking-tight">
-                Your AI-Calibrated Financial Profile
-              </h1>
-              <p className="mt-2 text-slate-300 text-sm max-w-2xl leading-relaxed">
-                This structured assessment was synthesized through Jev System One questions, evaluating atomic risk and liquidity dimensions with calibrated certainty.
-              </p>
-
-              {/* Confidence Callout */}
-              <div className="mt-6 flex flex-wrap items-center gap-4 pt-6 border-t border-slate-800/80">
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs text-slate-400">Confidence Score:</span>
-                  <span className="text-sm font-bold text-white">
-                    {Math.round(result.assessment.confidence * 100)}%
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs text-slate-400">Routing Action:</span>
-                  <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold uppercase tracking-wider ${
-                    result.assessment.routing_action === "continue"
-                      ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-                      : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
-                  }`}>
-                    {result.assessment.routing_action.replace(/_/g, " ")}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Profile Core Attributes Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/50">
-                <span className="text-xs text-slate-400 block font-medium">Risk Tolerance</span>
-                <span className="text-xl font-bold text-blue-400 mt-1 block">
-                  {result.profile.risk_tolerance}
-                </span>
-                <span className="text-xs text-slate-500 mt-1 block">Psychological capacity for volatility</span>
-              </div>
-
-              <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/50">
-                <span className="text-xs text-slate-400 block font-medium">Risk Capacity</span>
-                <span className="text-xl font-bold text-indigo-400 mt-1 block">
-                  {result.profile.risk_capacity}
-                </span>
-                <span className="text-xs text-slate-500 mt-1 block">Financial loss-absorption reserve</span>
-              </div>
-
-              <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/50">
-                <span className="text-xs text-slate-400 block font-medium">Liquidity Need</span>
-                <span className="text-xl font-bold text-purple-400 mt-1 block">
-                  {result.profile.liquidity_requirement}
-                </span>
-                <span className="text-xs text-slate-500 mt-1 block">Cash access requirement</span>
-              </div>
-
-              <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/50">
-                <span className="text-xs text-slate-400 block font-medium">Horizon & Goals</span>
-                <span className="text-xl font-bold text-emerald-400 mt-1 block capitalize">
-                  {result.profile.investment_horizon}
-                </span>
-                <span className="text-xs text-slate-500 mt-1 block">
-                  ${Number(result.profile.investable_capital).toLocaleString()} deployed
-                </span>
-              </div>
-            </div>
-
-            {/* Structured Factor Breakdown ("How was this determined?") */}
-            <div className="border border-slate-800 rounded-3xl bg-slate-900/30 overflow-hidden">
-              <button
-                onClick={() => setShowHowDetermined(!showHowDetermined)}
-                className="w-full px-6 py-5 flex items-center justify-between hover:bg-slate-800/40 transition text-left"
-              >
-                <div className="flex items-center space-x-3">
-                  <div className="h-8 w-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-                    <BarChart3 className="h-4 w-4" />
+            return (
+              <div className="rounded-xl border border-hairline bg-surface shadow-card divide-y divide-hairline overflow-hidden">
+                {/* Summary Header */}
+                <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <CheckCircle2 className="w-5 h-5 text-positive" />
+                      <h1 className="text-xl sm:text-2xl font-bold text-ink-primary">
+                        Your Financial Profile
+                      </h1>
+                      <StatusBadge tone="positive">
+                        v{profile.profile_version} Saved
+                      </StatusBadge>
+                    </div>
+                    <p className="text-sm text-ink-muted">
+                      Assessment confidence:{" "}
+                      <span className="font-mono tabular-nums font-semibold text-ink-primary">
+                        {(Number(assessment.confidence) * 100).toFixed(0)}%
+                      </span>{" "}
+                      &middot; Separates emotional comfort from objective cash
+                      capacity
+                    </p>
                   </div>
-                  <div>
-                    <h3 className="text-base font-bold text-white">How was this determined?</h3>
-                    <p className="text-xs text-slate-400">
-                      Inspect the atomic Jev questions and calibrated probability distributions
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResult(null);
+                      setCurrentStep(1);
+                    }}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-hairline bg-subtle hover:border-hairline-strong text-xs font-semibold text-ink-primary transition-colors self-start"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Adjust Answers</span>
+                  </button>
+                </div>
+
+                {/* Clarification Follow-up */}
+                {isNeedsClarification && assessment.follow_up_prompt && (
+                  <div className="p-6 bg-warning-tint space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+                      <div>
+                        <h2 className="text-sm font-bold text-ink-primary">
+                          Quick Follow-Up Check
+                        </h2>
+                        <p className="text-xs text-ink-secondary mt-1 leading-relaxed">
+                          {assessment.follow_up_prompt}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="text"
+                        placeholder="Add brief context (e.g., emergency savings are held separately)..."
+                        value={clarificationText}
+                        onChange={(e) => setClarificationText(e.target.value)}
+                        className="flex-1 bg-surface border border-hairline rounded-lg px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSubmit(clarificationText)}
+                        disabled={!clarificationText.trim() || submitting}
+                        className="px-4 py-2 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-40 text-white font-semibold text-xs transition-colors"
+                      >
+                        {submitting ? "Updating..." : "Refine Profile"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Consistency & Suitability Warnings */}
+                {warnings.length > 0 && (
+                  <div className="p-6 bg-warning-tint space-y-2">
+                    <div className="flex items-center gap-2 text-warning text-xs font-bold">
+                      <ShieldAlert className="w-4 h-4 shrink-0" />
+                      <span>Trade-offs identified in your inputs</span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs text-ink-primary leading-relaxed pl-6 list-disc">
+                      {warnings.map((w: string, i: number) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Core Risk & Strategy Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-hairline">
+                  <div className="p-5 space-y-1">
+                    <div className="text-xs font-medium text-ink-muted">
+                      Comfort With Drops (Tolerance)
+                    </div>
+                    <div className="text-lg font-bold text-ink-primary">
+                      {formatEnumLabel(profile.risk_tolerance)}
+                    </div>
+                    <p className="text-xs text-ink-muted">
+                      Emotional appetite for market swings
+                    </p>
+                  </div>
+
+                  <div className="p-5 space-y-1">
+                    <div className="text-xs font-medium text-ink-muted">
+                      Financial Cushion (Capacity)
+                    </div>
+                    <div className="text-lg font-bold text-brand-ink">
+                      {formatEnumLabel(profile.risk_capacity)}
+                    </div>
+                    <p className="text-xs text-ink-muted">
+                      Safety margin from cash &amp; debt load
+                    </p>
+                  </div>
+
+                  <div className="p-5 space-y-1">
+                    <div className="text-xs font-medium text-ink-muted">
+                      Timeframe &amp; Focus
+                    </div>
+                    <div className="text-base font-bold text-positive">
+                      {formatEnumLabel(profile.investment_horizon)} &middot;{" "}
+                      {formatEnumLabel(profile.primary_goal)}
+                    </div>
+                    <p className="text-xs text-ink-muted">
+                      Experience: {formatEnumLabel(profile.experience_level)}
                     </p>
                   </div>
                 </div>
-                {showHowDetermined ? (
-                  <ChevronUp className="h-5 w-5 text-slate-400" />
-                ) : (
-                  <ChevronDown className="h-5 w-5 text-slate-400" />
-                )}
-              </button>
 
-              {showHowDetermined && (
-                <div className="p-6 pt-2 border-t border-slate-800/80 space-y-6">
-                  <p className="text-xs text-slate-400 leading-relaxed bg-slate-950/60 p-4 rounded-xl border border-slate-800">
-                    <strong className="text-slate-200">Architectural Note:</strong> Jev does not act as an unconstrained generative advisor. Instead, it evaluates specific atomic decision dimensions with explicit calibration. Below are the structured probability vectors output by the judgment layer.
-                  </p>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {Object.entries(result.assessment.jev_dimensions || {}).map(([dimKey, dim]) => (
-                      <div key={dimKey} className="p-4 rounded-2xl border border-slate-800/80 bg-slate-950/40 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                            {dimKey.replace(/_/g, " ")}
-                          </span>
-                          <span className="text-xs px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 font-mono">
-                            {Math.round(dim.confidence * 100)}% conf
-                          </span>
+                {/* Cash-Flow Snapshot */}
+                {fh &&
+                  (fh.monthly_surplus != null ||
+                    fh.target_emergency_fund != null ||
+                    fh.debt_to_income_pct != null) && (
+                    <div className="p-5 bg-subtle grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                      {fh.monthly_surplus != null && (
+                        <div>
+                          <div className="text-ink-muted">Monthly Surplus</div>
+                          <div
+                            className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
+                              Number(fh.monthly_surplus) >= 0
+                                ? "text-positive"
+                                : "text-danger"
+                            }`}
+                          >
+                            ${Number(fh.monthly_surplus).toLocaleString()}/mo
+                          </div>
                         </div>
-
-                        {dim.choice_value && (
-                          <div className="text-sm font-bold text-white">
-                            Result: <span className="text-blue-400">{dim.choice_value}</span>
+                      )}
+                      {fh.savings_rate_pct != null && (
+                        <div>
+                          <div className="text-ink-muted">Cash-Flow Rate</div>
+                          <div className="text-base font-bold font-mono tabular-nums text-ink-primary mt-0.5">
+                            {Number(fh.savings_rate_pct).toFixed(1)}%
                           </div>
-                        )}
+                        </div>
+                      )}
+                      {fh.target_emergency_fund != null && (
+                        <div>
+                          <div className="text-ink-muted">6-Mo Safety Target</div>
+                          <div className="text-base font-bold font-mono tabular-nums text-brand-ink mt-0.5">
+                            ${Number(fh.target_emergency_fund).toLocaleString()}
+                          </div>
+                        </div>
+                      )}
+                      {fh.debt_to_income_pct != null && (
+                        <div>
+                          <div className="text-ink-muted">Debt-to-Income</div>
+                          <div className="text-base font-bold font-mono tabular-nums text-ink-primary mt-0.5">
+                            {Number(fh.debt_to_income_pct).toFixed(1)}%
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                        {dim.probabilities && (
-                          <div className="space-y-1.5 pt-2 border-t border-slate-800/60">
-                            {Object.entries(dim.probabilities).map(([option, prob]) => (
-                              <div key={option} className="space-y-1">
-                                <div className="flex justify-between text-xs text-slate-400">
-                                  <span>{option}</span>
-                                  <span>{Math.round(prob * 100)}%</span>
-                                </div>
-                                <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
-                                  <div
-                                    className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full"
-                                    style={{ width: `${Math.round(prob * 100)}%` }}
-                                  />
-                                </div>
+                {/* How Was This Determined? */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowReasoning((v) => !v)}
+                    aria-expanded={showReasoning}
+                    className="w-full px-6 py-4 flex items-center justify-between text-xs font-semibold text-ink-secondary hover:bg-subtle transition-colors"
+                  >
+                    <span>
+                      How was this determined? (Jev System One Breakdown)
+                    </span>
+                    {showReasoning ? (
+                      <ChevronDown className="w-4 h-4 text-ink-muted" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-ink-muted" />
+                    )}
+                  </button>
+
+                  {showReasoning && (
+                    <div className="px-6 pb-6 space-y-4">
+                      {assessment.routing_reason && (
+                        <p className="text-xs text-ink-secondary leading-relaxed">
+                          <strong className="text-ink-primary">
+                            Engine note:
+                          </strong>{" "}
+                          {assessment.routing_reason}
+                        </p>
+                      )}
+                      <div className="divide-y divide-hairline border-y border-hairline">
+                        {assessment.jev_dimensions.map(
+                          (dim: JevDimensionBreakdown) => (
+                            <div
+                              key={dim.question_id}
+                              className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-semibold text-ink-primary">
+                                {formatEnumLabel(dim.dimension_name)}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <StatusBadge tone="positive">
+                                  {dim.judgment} (
+                                  {(Number(dim.confidence) * 100).toFixed(0)}%)
+                                </StatusBadge>
+                                {Object.entries(dim.probabilities || {}).map(
+                                  ([label, prob]) => (
+                                    <span
+                                      key={label}
+                                      className="text-xs font-mono tabular-nums text-ink-muted"
+                                    >
+                                      {formatEnumLabel(label)}:{" "}
+                                      {(Number(prob) * 100).toFixed(0)}%
+                                    </span>
+                                  )
+                                )}
                               </div>
-                            ))}
-                          </div>
+                            </div>
+                          )
                         )}
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            {/* Next Steps: Add a Financial Goal */}
-            <div className="p-6 rounded-3xl border border-slate-800 bg-slate-900/40 space-y-6">
-              <div className="flex items-center space-x-3">
-                <div className="h-8 w-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                  <Target className="h-4 w-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">Define your Primary Financial Goal</h3>
-                  <p className="text-xs text-slate-400">Anchor your research and portfolio simulations to a concrete target</p>
+                {/* Next Actions */}
+                <div className="p-6 flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="button"
+                    onClick={() => router.push("/app/profile")}
+                    className="flex-1 py-2.5 px-5 rounded-lg bg-brand hover:bg-brand-hover text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2"
+                  >
+                    <span>Open My Financial Profile</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => router.push("/app/portfolio")}
+                    className="py-2.5 px-4 rounded-lg border border-hairline bg-subtle hover:border-hairline-strong text-ink-primary font-semibold text-sm transition-colors"
+                  >
+                    Check Portfolio Alignment
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => router.push("/app/simulation")}
+                    className="py-2.5 px-4 rounded-lg border border-hairline bg-subtle hover:border-hairline-strong text-ink-primary font-semibold text-sm transition-colors"
+                  >
+                    Run Simulation
+                  </button>
                 </div>
               </div>
-
-              {goalSaved ? (
-                <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center space-x-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                  <span>Primary goal saved successfully! You are ready to explore your workspace.</span>
-                </div>
-              ) : (
-                <form onSubmit={handleAddGoal} className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <label className="text-xs text-slate-400 block mb-1">Goal Name</label>
-                    <input
-                      type="text"
-                      value={goalName}
-                      onChange={(e) => setGoalName(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-slate-400 block mb-1">Target Amount ($)</label>
-                    <input
-                      type="number"
-                      value={goalAmount}
-                      onChange={(e) => setGoalAmount(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-slate-400 block mb-1">Target Date</label>
-                    <input
-                      type="date"
-                      value={goalDate}
-                      onChange={(e) => setGoalDate(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
-                      required
-                    />
-                  </div>
-                  <div className="md:col-span-3 flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={isSavingGoal}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition flex items-center space-x-1.5 shadow-lg shadow-emerald-500/20"
-                    >
-                      {isSavingGoal ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Target className="h-3.5 w-3.5" />}
-                      <span>Save Goal</span>
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-
-            {/* Action Bar */}
-            <div className="flex justify-between items-center pt-4">
-              <button
-                onClick={() => setResult(null)}
-                className="text-xs text-slate-400 hover:text-slate-200 transition"
-              >
-                &larr; Retake Questionnaire
-              </button>
-
-              <Link
-                href="/app/dashboard"
-                className="px-6 py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-sm font-semibold transition flex items-center space-x-2 shadow-lg shadow-blue-500/25"
-              >
-                <span>Proceed to FinSight Workspace</span>
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
+            );
+          })()
         ) : (
-          /* Questionnaire Wizard */
-          <div className="space-y-6">
-            {/* Header */}
-            <div>
-              <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-                <span>Question {currentStep + 1} of {questions.length}</span>
-                <span>{progressPercent}% Complete</span>
-              </div>
-              <div className="h-1.5 w-full bg-slate-800/80 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-blue-600 to-indigo-500 transition-all duration-300"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-            </div>
+          /* ==================== 4-STEP QUESTIONNAIRE VIEW ==================== */
+          (() => {
+            const stepMeta = STEP_META[currentStep] || {
+              title: `Part ${currentStep}`,
+              subtitle: "",
+              shortLabel: `Part ${currentStep}`,
+            };
+            const currentStepIdx = stepNumbers.indexOf(currentStep);
+            const progressPct =
+              ((currentStepIdx + 1) / stepNumbers.length) * 100;
 
-            {/* Active Question Card */}
-            {currentQ && (
-              <div className="p-8 rounded-3xl border border-slate-800 bg-slate-900/40 space-y-6 shadow-xl relative">
-                <div>
-                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 uppercase tracking-wider">
-                    {currentQ.category}
-                  </span>
-                  <h2 className="text-2xl font-bold text-white mt-3">{currentQ.title}</h2>
-                  <p className="text-sm text-slate-400 mt-1">{currentQ.description}</p>
-                </div>
+            return (
+              <div className="space-y-6">
+                {/* Chapter Stepper */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-brand-ink">
+                      {existingProfile
+                        ? "Recalibrate Financial Profile"
+                        : "Financial Profile Setup"}
+                    </span>
+                    <span className="font-mono tabular-nums text-ink-muted">
+                      Step {currentStepIdx + 1} of {stepNumbers.length}
+                    </span>
+                  </div>
 
-                {/* Input Controls */}
-                {(Boolean(currentQ.options && currentQ.options.length > 0) || currentQ.question_type === "select" || currentQ.input_type === "select") && currentQ.options ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                    {currentQ.options.map((opt) => {
-                      const isSelected = answers[currentQ.id] === opt.value;
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {stepNumbers.map((stepNum, i) => {
+                      const active = stepNum === currentStep;
+                      const done = i < currentStepIdx;
                       return (
                         <button
-                          key={opt.value}
+                          key={stepNum}
                           type="button"
-                          onClick={() => handleSelectOption(currentQ.id, opt.value)}
-                          className={`p-4 rounded-2xl text-left border transition relative flex flex-col justify-between ${
-                            isSelected
-                              ? "bg-blue-600/10 border-blue-500 text-white shadow-lg shadow-blue-500/10"
-                              : "bg-slate-950/40 border-slate-800/80 text-slate-300 hover:border-slate-700 hover:bg-slate-900/60"
+                          onClick={() => {
+                            if (i <= currentStepIdx || validateStep(currentStep)) {
+                              setCurrentStep(stepNum);
+                            }
+                          }}
+                          className={`text-left px-3 py-2.5 rounded-lg border text-xs transition-colors ${
+                            active
+                              ? "bg-brand-tint border-brand text-brand-ink font-bold"
+                              : done
+                                ? "bg-surface border-positive/40 text-positive font-semibold"
+                                : "bg-surface border-hairline text-ink-muted hover:text-ink-primary"
                           }`}
                         >
-                          <div>
-                            <div className="font-semibold text-sm">{opt.label}</div>
-                            {opt.description && (
-                              <div className="text-xs text-slate-500 mt-1 leading-relaxed">
-                                {opt.description}
-                              </div>
-                            )}
-                          </div>
-                          {isSelected && (
-                            <div className="mt-2 flex items-center space-x-1 text-xs text-blue-400 font-medium">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>Selected</span>
-                            </div>
-                          )}
+                          <span className="block truncate">
+                            {i + 1}. {STEP_META[stepNum]?.shortLabel || `Part ${stepNum}`}
+                          </span>
                         </button>
                       );
                     })}
                   </div>
-                ) : (
-                  <div className="max-w-md pt-2">
-                    <label className="text-xs text-slate-400 block mb-1.5">
-                      Amount in USD ({currentQ.unit || "$"})
-                    </label>
-                    <div className="relative">
-                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-sm font-semibold">
-                        $
-                      </span>
-                      <input
-                        type="number"
-                        min={currentQ.min_value || 0}
-                        max={currentQ.max_value || 10000000}
-                        step={currentQ.step || 100}
-                        value={answers[currentQ.id] || ""}
-                        onChange={(e) => handleNumberChange(currentQ.id, e.target.value)}
-                        className="w-full pl-8 pr-4 py-3 bg-slate-950 border border-slate-800 rounded-2xl text-white font-medium focus:outline-none focus:border-blue-500 text-base"
-                      />
+
+                  <div className="h-1 w-full bg-subtle rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-brand transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Step Form Panel */}
+                <div className="rounded-xl border border-hairline bg-surface shadow-card divide-y divide-hairline overflow-hidden">
+                  <div className="p-6 space-y-1.5">
+                    <h1 className="text-xl sm:text-2xl font-bold text-ink-primary tracking-tight">
+                      {stepMeta.title}
+                    </h1>
+                    <p className="text-sm text-ink-muted leading-relaxed max-w-[65ch]">
+                      {stepMeta.subtitle}
+                    </p>
+                  </div>
+
+                  {error && (
+                    <div
+                      role="alert"
+                      className="px-6 py-3.5 bg-danger-tint flex items-start gap-2.5 text-xs text-danger"
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{error}</span>
                     </div>
-                  </div>
-                )}
-
-                {/* "Why this matters" Collapsible */}
-                {currentQ.why_it_matters && (
-                  <div className="pt-4 border-t border-slate-800/60">
-                    <div className="p-4 rounded-2xl bg-slate-950/40 border border-slate-800/80 flex items-start space-x-3">
-                      <Info className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
-                      <div className="text-xs text-slate-400 leading-relaxed">
-                        <strong className="text-slate-200">Why this matters: </strong>
-                        {currentQ.why_it_matters}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {error && (
-                  <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center space-x-2">
-                    <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
-                    <span>{error}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Navigation Buttons */}
-            <div className="flex justify-between items-center pt-2">
-              <button
-                type="button"
-                onClick={handlePrev}
-                disabled={currentStep === 0}
-                className="px-5 py-2.5 rounded-xl border border-slate-800 text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800/50 disabled:opacity-30 disabled:pointer-events-none transition flex items-center space-x-2"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Previous</span>
-              </button>
-
-              {currentStep === questions.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={isSubmitting}
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold transition flex items-center space-x-2 shadow-lg shadow-blue-500/25 disabled:opacity-50"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Synthesizing Profile...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4" />
-                      <span>Submit & Synthesize Profile</span>
-                    </>
                   )}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleNext}
-                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition flex items-center space-x-2 shadow-lg shadow-blue-500/20"
-                >
-                  <span>Next</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          </div>
+
+                  {/* Questions separated cleanly by hairline dividers (no nested cards) */}
+                  <div className="divide-y divide-hairline">
+                    {currentQuestions.map((q) => {
+                      const currentValue = answers[q.id];
+                      const qErr = fieldErrors[q.id];
+                      const isWhyOpen = !!expandedWhy[q.id];
+                      const presets = QUICK_PRESETS[q.id];
+                      const inputId = `q-input-${q.id}`;
+
+                      return (
+                        <div
+                          key={q.id}
+                          className={`p-6 space-y-3.5 ${
+                            qErr ? "bg-danger-tint/40" : ""
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-1 max-w-[65ch]">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <label
+                                  htmlFor={
+                                    q.question_type === "numeric"
+                                      ? inputId
+                                      : undefined
+                                  }
+                                  className="text-sm sm:text-base font-semibold text-ink-primary"
+                                >
+                                  {q.title}
+                                </label>
+                                {q.required === false && (
+                                  <StatusBadge>Optional</StatusBadge>
+                                )}
+                              </div>
+                              <p className="text-xs text-ink-muted leading-relaxed">
+                                {q.description}
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => toggleWhy(q.id)}
+                              aria-expanded={isWhyOpen}
+                              className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                                isWhyOpen
+                                  ? "bg-brand-tint border-brand/30 text-brand-ink"
+                                  : "bg-subtle border-hairline text-ink-muted hover:text-ink-primary"
+                              }`}
+                            >
+                              <HelpCircle className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">
+                                Why &amp; example
+                              </span>
+                            </button>
+                          </div>
+
+                          {isWhyOpen && (
+                            <div className="rounded-lg bg-subtle px-4 py-3 text-xs space-y-1.5 text-ink-secondary">
+                              <div className="flex items-start gap-2">
+                                <Info className="w-3.5 h-3.5 text-brand-ink shrink-0 mt-0.5" />
+                                <span>
+                                  <strong className="text-ink-primary">
+                                    Why it matters:
+                                  </strong>{" "}
+                                  {q.why_it_matters}
+                                </span>
+                              </div>
+                              {q.example && (
+                                <div className="pl-5 text-ink-muted">
+                                  <strong className="text-ink-secondary">
+                                    Example:
+                                  </strong>{" "}
+                                  {q.example}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {q.question_type === "numeric" ? (
+                            <div className="space-y-2.5">
+                              <div className="relative">
+                                <DollarSign className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  id={inputId}
+                                  type="number"
+                                  min={q.min_value ?? 0}
+                                  max={q.max_value}
+                                  step="any"
+                                  placeholder={
+                                    q.default_value !== undefined
+                                      ? `e.g. ${q.default_value}`
+                                      : "Enter amount"
+                                  }
+                                  value={currentValue ?? ""}
+                                  onChange={(e) =>
+                                    handleNumericChange(q, e.target.value)
+                                  }
+                                  className="w-full bg-subtle border border-hairline rounded-lg pl-9 pr-24 py-2.5 text-sm font-mono tabular-nums text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand transition-colors"
+                                />
+                                {q.unit && (
+                                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-ink-muted">
+                                    {q.unit}
+                                  </span>
+                                )}
+                              </div>
+
+                              {presets && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-xs text-ink-muted mr-1">
+                                    Quick fill:
+                                  </span>
+                                  {presets.map((presetVal) => {
+                                    const selected =
+                                      Number(currentValue) === presetVal &&
+                                      currentValue !== undefined &&
+                                      currentValue !== "";
+                                    return (
+                                      <button
+                                        key={presetVal}
+                                        type="button"
+                                        onClick={() =>
+                                          handleNumericChange(
+                                            q,
+                                            String(presetVal)
+                                          )
+                                        }
+                                        className={`px-2.5 py-1 rounded-md text-xs font-mono tabular-nums border transition-colors ${
+                                          selected
+                                            ? "bg-brand-tint border-brand text-brand-ink font-semibold"
+                                            : "bg-subtle border-hairline text-ink-secondary hover:text-ink-primary"
+                                        }`}
+                                      >
+                                        {formatPreset(presetVal)}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div
+                              role="radiogroup"
+                              aria-label={q.title}
+                              className="grid grid-cols-1 gap-2"
+                            >
+                              {q.options?.map((opt) => {
+                                const selected = currentValue === opt.value;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={selected}
+                                    onClick={() =>
+                                      handleSelectOption(q.id, opt.value)
+                                    }
+                                    className={`w-full text-left p-3.5 rounded-lg border transition-colors flex items-start justify-between gap-3 ${
+                                      selected
+                                        ? "bg-brand-tint border-brand"
+                                        : "bg-subtle border-hairline hover:border-hairline-strong"
+                                    }`}
+                                  >
+                                    <div className="space-y-0.5">
+                                      <div
+                                        className={`text-sm font-semibold ${
+                                          selected
+                                            ? "text-brand-ink"
+                                            : "text-ink-primary"
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </div>
+                                      {opt.description && (
+                                        <div className="text-xs text-ink-muted leading-relaxed">
+                                          {opt.description}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div
+                                      className={`w-4 h-4 rounded-full border shrink-0 mt-1 flex items-center justify-center ${
+                                        selected
+                                          ? "border-brand bg-brand"
+                                          : "border-hairline-strong"
+                                      }`}
+                                    >
+                                      {selected && (
+                                        <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {qErr && (
+                            <p className="text-xs text-danger font-semibold">
+                              {qErr}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Step 1 Live Household Cash-Flow Preview */}
+                  {currentStep === 1 &&
+                    (cashFlowPreview.surplus !== null ||
+                      cashFlowPreview.emergencyTarget !== null) && (
+                      <div className="p-6 bg-subtle space-y-3">
+                        <div className="flex items-center justify-between text-xs font-semibold text-ink-primary">
+                          <span className="flex items-center gap-2">
+                            <Wallet className="w-4 h-4 text-brand-ink" />
+                            <span>Live Budget Check</span>
+                          </span>
+                          <span className="font-normal text-ink-muted">
+                            Calculated from entries above
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                          {cashFlowPreview.surplus !== null && (
+                            <div>
+                              <div className="text-ink-muted">
+                                Monthly Surplus
+                              </div>
+                              <div
+                                className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
+                                  cashFlowPreview.surplus >= 0
+                                    ? "text-positive"
+                                    : "text-danger"
+                                }`}
+                              >
+                                ${cashFlowPreview.surplus.toLocaleString()}/mo
+                              </div>
+                            </div>
+                          )}
+                          {cashFlowPreview.savingsRate !== null && (
+                            <div>
+                              <div className="text-ink-muted">
+                                Free Cash-Flow Rate
+                              </div>
+                              <div className="text-base font-bold font-mono tabular-nums text-ink-primary mt-0.5">
+                                {cashFlowPreview.savingsRate.toFixed(1)}%
+                              </div>
+                            </div>
+                          )}
+                          {cashFlowPreview.emergencyTarget !== null && (
+                            <div>
+                              <div className="text-ink-muted">
+                                6-Mo Safety Target
+                              </div>
+                              <div className="text-base font-bold font-mono tabular-nums text-brand-ink mt-0.5">
+                                $
+                                {cashFlowPreview.emergencyTarget.toLocaleString()}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {cashFlowPreview.exceedsSurplus && (
+                          <p className="text-xs text-warning flex items-center gap-1.5 pt-1">
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                            <span>
+                              Your planned monthly contribution ($
+                              {cashFlowPreview.contrib.toLocaleString()}) exceeds
+                              your estimated monthly surplus ($
+                              {Math.max(
+                                0,
+                                cashFlowPreview.surplus ?? 0
+                              ).toLocaleString()}
+                              ).
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                  {/* Footer Actions */}
+                  <div className="px-6 py-4 flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={handlePrev}
+                      disabled={currentStepIdx === 0 || submitting}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-hairline bg-surface hover:bg-subtle disabled:opacity-35 disabled:pointer-events-none text-xs sm:text-sm font-semibold text-ink-secondary transition-colors"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Back</span>
+                    </button>
+
+                    {currentStepIdx < stepNumbers.length - 1 ? (
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover text-white font-semibold text-xs sm:text-sm transition-colors"
+                      >
+                        <span>Continue</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleSubmit()}
+                        disabled={submitting}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-50 text-white font-semibold text-xs sm:text-sm transition-colors"
+                      >
+                        {submitting ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Building Profile...</span>
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="w-4 h-4" />
+                            <span>Complete Profile</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()
         )}
       </main>
     </div>
